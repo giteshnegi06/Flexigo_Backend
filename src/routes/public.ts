@@ -1,6 +1,6 @@
 // Public API used by the guest website.
 import { Hono } from "hono";
-import { and, asc, eq, gte, isNull, lte, or } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import { db, schema } from "../db/client.js";
 import { addDays, nightsBetween, todayIst } from "../lib/dates.js";
 import { blockedNights, buildQuote, getSettings, QuoteError } from "../lib/pricing.js";
@@ -29,7 +29,14 @@ const cardFields = {
   highlights: schema.homes.highlights,
   goodFor: schema.homes.goodFor,
   coverPhoto: schema.homes.coverPhoto,
+  propertyType: schema.homes.propertyType,
+  area: schema.homes.area,
+  locationSlug: schema.locations.slug,
+  locationName: schema.locations.name,
 };
+
+// Home cards always come with their location (for "Panthaghati, Shimla" and the location pages).
+const cards = () => db.select(cardFields).from(schema.homes).leftJoin(schema.locations, eq(schema.homes.locationId, schema.locations.id));
 
 async function findHome(slug: string) {
   const [home] = await db
@@ -54,8 +61,44 @@ publicRoutes.get("/site", async (c) => {
 });
 
 publicRoutes.get("/homes", async (c) => {
-  const rows = await db.select(cardFields).from(schema.homes).where(eq(schema.homes.isActive, true)).orderBy(asc(schema.homes.sortOrder));
+  const rows = await cards().where(eq(schema.homes.isActive, true)).orderBy(asc(schema.homes.sortOrder));
   return c.json(rows);
+});
+
+// Location cards under the home page hero, with how many homes each has.
+publicRoutes.get("/locations", async (c) => {
+  const [rows, counts] = await Promise.all([
+    db.select().from(schema.locations).where(eq(schema.locations.isActive, true)).orderBy(asc(schema.locations.sortOrder), asc(schema.locations.name)),
+    db.select({ locationId: schema.homes.locationId, n: count() }).from(schema.homes).where(eq(schema.homes.isActive, true)).groupBy(schema.homes.locationId),
+  ]);
+  return c.json(rows.map(({ id, slug, name, description, image, imageAlt }) => ({ slug, name, description, image, imageAlt, homeCount: counts.find((x) => x.locationId === id)?.n ?? 0 })));
+});
+
+// One location's page: the location and its homes, each with a few photos for the card slider and its amenities for filters.
+publicRoutes.get("/locations/:slug", async (c) => {
+  const parsed = slugParam.safeParse(c.req.param());
+  if (!parsed.success) return c.json({ error: "Location not found." }, 404);
+  const [place] = await db.select().from(schema.locations).where(and(eq(schema.locations.slug, parsed.data.slug), eq(schema.locations.isActive, true)));
+  if (!place) return c.json({ error: "Location not found." }, 404);
+  const homes = await cards()
+    .where(and(eq(schema.homes.isActive, true), eq(schema.homes.locationId, place.id)))
+    .orderBy(asc(schema.homes.sortOrder));
+  const ids = homes.map((h) => h.id);
+  const [photos, amenities] = ids.length
+    ? await Promise.all([
+        db.select({ homeId: schema.photos.homeId, url: schema.photos.url, alt: schema.photos.alt }).from(schema.photos).where(inArray(schema.photos.homeId, ids)).orderBy(asc(schema.photos.sortOrder)),
+        db.select({ homeId: schema.amenities.homeId, label: schema.amenities.label }).from(schema.amenities).where(inArray(schema.amenities.homeId, ids)),
+      ])
+    : [[], []];
+  const { id: _id, isActive: _a, sortOrder: _s, ...location } = place;
+  return c.json({
+    location,
+    homes: homes.map((h) => ({
+      ...h,
+      photos: photos.filter((p) => p.homeId === h.id).slice(0, 6).map(({ url, alt }) => ({ url, alt })),
+      amenities: amenities.filter((a) => a.homeId === h.id).map((a) => a.label),
+    })),
+  });
 });
 
 publicRoutes.get("/homes/:slug", async (c) => {
@@ -74,7 +117,8 @@ publicRoutes.get("/homes/:slug", async (c) => {
       .orderBy(asc(schema.reviews.sortOrder)),
   ]);
   const { icalUrl: _ical, ...publicHome } = home; // never expose the private calendar link
-  return c.json({ ...publicHome, rooms, photos, amenities, reviews });
+  const [location] = home.locationId ? await db.select({ slug: schema.locations.slug, name: schema.locations.name }).from(schema.locations).where(eq(schema.locations.id, home.locationId)) : [];
+  return c.json({ ...publicHome, location: location ?? null, rooms, photos, amenities, reviews });
 });
 
 publicRoutes.get("/homes/:slug/availability", async (c) => {

@@ -98,3 +98,63 @@ export const contactBody = z.object({
   sourcePage: z.string().max(200).optional(),
   website: z.string().max(0).optional(), // honeypot: must stay empty
 });
+
+export const slugify = (text: string) =>
+  text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+
+const slugText = z.string().trim().min(2).max(80).regex(/^[a-z0-9-]+$/, "Use small letters, numbers and dashes only.");
+
+export const locationBody = z.object({
+  name: z.string().trim().min(2, "Give the location a name.").max(80),
+  slug: slugText.optional(),
+  description: z.string().trim().max(600).default(""),
+  image: imageUrl,
+  imageAlt: z.string().trim().min(3, "Describe the photo in a few words.").max(200),
+  sortOrder: z.number().int().min(0).max(999).default(0),
+  isActive: z.boolean().default(true),
+});
+
+const photoList = z.array(z.object({ url: imageUrl, alt: z.string().trim().max(200).optional() })).max(40);
+
+export const homeCreateBody = z.object({
+  name: z.string().trim().min(2, "Give the home a name.").max(120),
+  slug: slugText.optional(),
+  locationId: z.number().int().positive("Choose a location."),
+  propertyType: z.enum(["apartment", "villa"]),
+  area: z.string().trim().max(80).optional(),
+  tagline: z.string().trim().min(3, "Add a short tagline.").max(200),
+  summary: z.string().trim().min(10, "Add a summary of a sentence or two.").max(2000),
+  maxGuests: z.number().int().min(1).max(20),
+  bedrooms: z.number().int().min(0).max(20),
+  bathrooms: z.number().int().min(0).max(20),
+  nightlyPrice: z.number().int().min(0),
+  weekendPrice: z.number().int().min(0),
+  compareAtPrice: z.number().int().min(0).nullable().optional(),
+  minNights: z.number().int().min(1).max(30).default(1),
+  coverPhoto: imageUrl,
+  photos: photoList.default([]),
+  highlights: z.array(z.string().trim().min(2).max(120)).max(8).default([]),
+  isActive: z.boolean().default(true),
+});
+
+export const homeDetailsBody = z
+  .object({
+    name: z.string().trim().min(2).max(120),
+    locationId: z.number().int().positive().nullable(),
+    propertyType: z.enum(["apartment", "villa"]),
+    area: z.string().trim().max(80).nullable(),
+    bedrooms: z.number().int().min(0).max(20),
+    bathrooms: z.number().int().min(0).max(20),
+    coverPhoto: imageUrl,
+  })
+  .partial();
+
+export const homePhotosBody = z.object({ photos: photoList });
+
+// Everything the Homes page in the admin panel can change in one save.
+export const homeEditBody = homeUpdateBody.extend(homeDetailsBody.shape);

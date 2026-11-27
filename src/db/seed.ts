@@ -3,7 +3,8 @@
 // Items marked CONFIRM must be checked with the client before launch.
 import { db, schema, usingNeon } from "./client.js";
 import { holidaysData } from "./holidays.js";
-import { mapPins, siteImagesData } from "./site-images.js";
+import { locationsData, mapPins, siteImagesData } from "./site-images.js";
+import { defaultAmenities as commonAmenities } from "./defaults.js";
 
 const IMG = "https://www.flexigoholidays.com/assets/img/room/";
 
@@ -131,23 +132,6 @@ const homesData = [
   },
 ] as const;
 
-const commonAmenities: Array<[typeof schema.amenityGroupEnum.enumValues[number], string]> = [
-  ["comfort", "Room heaters"],
-  ["comfort", "Smart TV"],
-  ["comfort", "Fresh linen and towels"],
-  ["kitchen", "Refrigerator, induction hob and kettle"],
-  ["kitchen", "Cookware, plates, cutlery and glasses"],
-  ["work", "High-speed Wi-Fi"],
-  ["work", "Dedicated workspace"],
-  ["safety", "Gas leakage alarm"],
-  ["safety", "First aid kit"],
-  ["safety", "Power backup"],
-  ["safety", "Gated community with reception"],
-  ["outside", "Shared terrace garden with gazebo"],
-  ["outside", "Free parking"],
-  ["outside", "Lift access"],
-  ["outside", "Children's play area in the society"],
-];
 
 // Reviews as shown on the current site (source: Airbnb). They are not tied to one home there, so homeId is left empty.
 const reviewsData: Array<[string, typeof schema.guestTypeEnum.enumValues[number], string, string]> = [
@@ -188,17 +172,19 @@ async function seed() {
   await db.delete(schema.rooms);
   await db.delete(schema.seasonalRates);
   await db.delete(schema.homes);
+  await db.delete(schema.locations);
   await db.delete(schema.places);
   await db.delete(schema.settings);
   await db.delete(schema.holidays);
   await db.delete(schema.siteImages);
   await db.delete(schema.contactRequests);
 
+  const [shimla] = await db.insert(schema.locations).values(locationsData).returning({ id: schema.locations.id });
   for (const h of homesData) {
     const { rooms, photos, ...home } = h;
     const [row] = await db
       .insert(schema.homes)
-      .values({ ...home, ...mapPins[home.slug], highlights: [...home.highlights], goodFor: [...home.goodFor] })
+      .values({ ...home, ...mapPins[home.slug], locationId: shimla.id, highlights: [...home.highlights], goodFor: [...home.goodFor] })
       .returning({ id: schema.homes.id });
     await db.insert(schema.rooms).values(rooms.map((r, i) => ({ ...r, homeId: row.id, sortOrder: i })));
     await db.insert(schema.photos).values(

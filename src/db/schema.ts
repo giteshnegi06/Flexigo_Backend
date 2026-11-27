@@ -20,6 +20,20 @@ export const blockSourceEnum = pgEnum("block_source", ["airbnb", "booking", "man
 export const enquiryStatusEnum = pgEnum("enquiry_status", ["new", "contacted", "booked", "closed"]);
 export const bookingStatusEnum = pgEnum("booking_status", ["pending", "confirmed", "cancelled"]);
 export const amenityGroupEnum = pgEnum("amenity_group", ["comfort", "kitchen", "work", "safety", "outside"]);
+export const propertyTypeEnum = pgEnum("property_type", ["apartment", "villa"]);
+
+// Places the homes are in (Shimla, and any added later). Shown as cards under the home page hero;
+// each card opens a page listing the homes there.
+export const locations = pgTable("locations", {
+  id: serial("id").primaryKey(),
+  slug: varchar("slug", { length: 80 }).notNull().unique(),
+  name: varchar("name", { length: 80 }).notNull(),
+  description: text("description").notNull().default(""),
+  image: text("image").notNull(),
+  imageAlt: varchar("image_alt", { length: 200 }).notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  isActive: boolean("is_active").notNull().default(true),
+});
 
 export const homes = pgTable("homes", {
   id: serial("id").primaryKey(),
@@ -45,6 +59,9 @@ export const homes = pgTable("homes", {
   airbnbUrl: text("airbnb_url"),
   icalUrl: text("ical_url"),
   coverPhoto: text("cover_photo").notNull(),
+  locationId: integer("location_id").references(() => locations.id, { onDelete: "set null" }),
+  propertyType: propertyTypeEnum("property_type").notNull().default("apartment"),
+  area: varchar("area", { length: 80 }), // neighbourhood shown on cards, for example "Panthaghati"
   // Map pin for the Location section. mapExact = false shows it as an approximate area until the host sets the real pin.
   mapLat: doublePrecision("map_lat"),
   mapLng: doublePrecision("map_lng"),

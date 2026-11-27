@@ -25,3 +25,15 @@ export const mapPins: Record<string, { mapLat: number; mapLng: number }> = {
   "the-cloud-villa": { mapLat: 31.06598, mapLng: 77.18155 },
   "white-breeze-3bhk": { mapLat: 31.06986, mapLng: 77.17978 },
 };
+
+// The first location. More are added from the admin panel (Locations).
+export const locationsData = [
+  {
+    slug: "shimla",
+    name: "Shimla",
+    description: "Holiday homes in a quiet gated community above Shimla, with valley views, home-cooked meals on request and Mall Road about 25 minutes away.",
+    image: UNSPLASH("1785651975012-c29d58796f39"),
+    imageAlt: "Shimla's hillside town among misty mountains",
+    sortOrder: 0,
+  },
+];

@@ -1,7 +1,7 @@
 // OpenAPI 3.1 description of the API, shown with Swagger UI at /docs.
 // Request bodies are generated from the same Zod schemas the routes use, so the docs cannot drift from validation.
 import { z } from "zod";
-import { blockBody, contactBody, enquiryBody, enquiryStatusBody, holidayBody, homeUpdateBody, loginBody, quoteBody, siteImageBody } from "./lib/validation.js";
+import { blockBody, contactBody, enquiryBody, enquiryStatusBody, holidayBody, homeCreateBody, homeEditBody, homePhotosBody, locationBody, loginBody, quoteBody, siteImageBody } from "./lib/validation.js";
 
 const json = (schema: z.ZodType) => ({ "application/json": { schema: z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) } });
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
@@ -98,12 +98,15 @@ export function openApiDocument(serverUrl: string) {
         post: { tags: ["Admin"], summary: "Sign in", requestBody: { required: true, content: json(loginBody) }, responses: { 200: ok("Token", { type: "object", properties: { token: { type: "string" } } }), 401: err("Wrong password") } },
       },
       "/api/admin/summary": { get: { tags: ["Admin"], security: admin, summary: "Dashboard numbers", responses: { 200: ok("Summary"), 401: err("Not signed in") } } },
-      "/api/admin/homes": { get: { tags: ["Admin"], security: admin, summary: "All homes with every field", responses: { 200: ok("Homes"), 401: err("Not signed in") } } },
+      "/api/admin/homes": {
+        get: { tags: ["Admin"], security: admin, summary: "All homes with every field and their photos", responses: { 200: ok("Homes"), 401: err("Not signed in") } },
+        post: { tags: ["Admin"], security: admin, summary: "Add a home", requestBody: { required: true, content: json(homeCreateBody) }, responses: { 201: ok("Created home"), 400: err("Invalid input"), 409: err("Web address already used") } },
+      },
       "/api/admin/homes/{id}": {
         put: {
           tags: ["Admin"], security: admin, summary: "Edit a home's details and prices",
           parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
-          requestBody: { required: true, content: json(homeUpdateBody) },
+          requestBody: { required: true, content: json(homeEditBody) },
           responses: { 200: ok("Updated home"), 400: err("Invalid input"), 401: err("Not signed in"), 404: err("Home not found") },
         },
       },
@@ -129,6 +132,27 @@ export function openApiDocument(serverUrl: string) {
           parameters: [{ name: "from", in: "query", required: false, schema: date }, { name: "to", in: "query", required: false, schema: date }],
           responses: { 200: ok("Holidays", { type: "array", items: { type: "object", properties: { day: date, name: { type: "string", example: "Christmas" } } } }), 400: err("Bad dates") },
         },
+      },
+      "/api/locations": {
+        get: { tags: ["Content"], summary: "Locations for the cards under the hero, with how many homes each has", responses: { 200: ok("Locations") } },
+      },
+      "/api/locations/{slug}": {
+        get: {
+          tags: ["Content"], summary: "One location and its homes (with photos and amenities for the listing page)",
+          parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }],
+          responses: { 200: ok("Location and homes"), 404: err("Location not found") },
+        },
+      },
+      "/api/admin/locations": {
+        get: { tags: ["Admin"], summary: "All locations with home counts", security: admin, responses: { 200: ok("Locations"), 401: err("Not signed in") } },
+        post: { tags: ["Admin"], summary: "Add a location", security: admin, requestBody: { required: true, content: json(locationBody) }, responses: { 201: ok("Saved"), 400: err("Invalid input"), 409: err("Name already used") } },
+      },
+      "/api/admin/locations/{id}": {
+        put: { tags: ["Admin"], summary: "Change a location (its web address stays the same)", security: admin, parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }], requestBody: { required: true, content: json(locationBody) }, responses: { 200: ok("Saved"), 400: err("Invalid input"), 404: err("Not found") } },
+        delete: { tags: ["Admin"], summary: "Remove a location that has no homes", security: admin, parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }], responses: { 200: ok("Removed"), 404: err("Not found"), 409: err("Still has homes") } },
+      },
+      "/api/admin/homes/{id}/photos": {
+        put: { tags: ["Admin"], summary: "Replace a home's photos", security: admin, parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }], requestBody: { required: true, content: json(homePhotosBody) }, responses: { 200: ok("Saved"), 400: err("Invalid input"), 404: err("Not found") } },
       },
       "/api/images": {
         get: {

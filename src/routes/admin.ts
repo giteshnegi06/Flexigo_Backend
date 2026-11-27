@@ -1,11 +1,26 @@
 // Admin API (Phase 4 version). Used by the admin panel built in Phase 7.
 import { Hono } from "hono";
-import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, lte } from "drizzle-orm";
 import { db, schema } from "../db/client.js";
 import { checkPassword, issueToken, requireAdmin } from "../lib/auth.js";
 import { nightsBetween, addDays, todayIst } from "../lib/dates.js";
 import { rateLimit } from "../lib/rateLimit.js";
-import { blockBody, blockedQuery, enquiryStatusBody, holidayBody, homeUpdateBody, IMAGE_HOSTS, imageKeyParam, loginBody, siteImageBody } from "../lib/validation.js";
+import {
+  blockBody,
+  blockedQuery,
+  enquiryStatusBody,
+  holidayBody,
+  homeCreateBody,
+  homeEditBody,
+  homePhotosBody,
+  IMAGE_HOSTS,
+  imageKeyParam,
+  locationBody,
+  loginBody,
+  siteImageBody,
+  slugify,
+} from "../lib/validation.js";
+import { defaultAmenities } from "../db/defaults.js";
 
 export const adminRoutes = new Hono();
 
@@ -32,8 +47,107 @@ adminRoutes.get("/summary", async (c) => {
 });
 
 adminRoutes.get("/homes", async (c) => {
-  const rows = await db.select().from(schema.homes).orderBy(asc(schema.homes.sortOrder));
-  return c.json(rows);
+  const [rows, photos] = await Promise.all([
+    db.select().from(schema.homes).orderBy(asc(schema.homes.sortOrder), asc(schema.homes.id)),
+    db.select().from(schema.photos).orderBy(asc(schema.photos.sortOrder)),
+  ]);
+  return c.json(rows.map((h) => ({ ...h, photos: photos.filter((p) => p.homeId === h.id).map(({ url, alt }) => ({ url, alt })) })));
+});
+
+// A free slug: "pine-cottage", then "pine-cottage-2" and so on.
+async function freeSlug(base: string) {
+  const root = slugify(base) || "home";
+  for (let n = 1; n < 100; n++) {
+    const slug = n === 1 ? root : `${root}-${n}`;
+    const [taken] = await db.select({ id: schema.homes.id }).from(schema.homes).where(eq(schema.homes.slug, slug));
+    if (!taken) return slug;
+  }
+  return `${root}-${Date.now()}`;
+}
+
+// New home. It starts with the standard amenity list; rooms, map pin and calendar link are added afterwards.
+adminRoutes.post("/homes", async (c) => {
+  const body = homeCreateBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  const { photos, slug, highlights, compareAtPrice, area, ...d } = body.data;
+  const [place] = await db.select({ id: schema.locations.id }).from(schema.locations).where(eq(schema.locations.id, d.locationId));
+  if (!place) return c.json({ error: "Choose a location." }, 400);
+  if (slug) {
+    const [taken] = await db.select({ id: schema.homes.id }).from(schema.homes).where(eq(schema.homes.slug, slug));
+    if (taken) return c.json({ error: "Another home already uses that web address." }, 409);
+  }
+  const [{ last }] = await db.select({ last: count() }).from(schema.homes);
+  const [home] = await db
+    .insert(schema.homes)
+    .values({
+      ...d,
+      slug: slug ?? (await freeSlug(d.name)),
+      area: area || null,
+      compareAtPrice: compareAtPrice ?? null,
+      story: d.summary,
+      beds: d.bedrooms,
+      highlights,
+      goodFor: [],
+      sortOrder: last + 1,
+    })
+    .returning();
+  const all = [{ url: d.coverPhoto, alt: `${d.name}` }, ...photos.filter((p) => p.url !== d.coverPhoto)];
+  await db.insert(schema.photos).values(all.map((p, i) => ({ homeId: home.id, url: p.url, alt: p.alt || `${d.name}, photo ${i + 1}`, category: "living", sortOrder: i })));
+  await db.insert(schema.amenities).values(defaultAmenities.map(([group, label]) => ({ homeId: home.id, group, label })));
+  return c.json(home, 201);
+});
+
+// Replace a home's photo list (the first photo is shown first in the photo tour).
+adminRoutes.put("/homes/:id/photos", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = homePhotosBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!Number.isInteger(id) || id < 1) return c.json({ error: "Home not found." }, 404);
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  const [home] = await db.select({ id: schema.homes.id, name: schema.homes.name }).from(schema.homes).where(eq(schema.homes.id, id));
+  if (!home) return c.json({ error: "Home not found." }, 404);
+  await db.delete(schema.photos).where(eq(schema.photos.homeId, id));
+  if (body.data.photos.length) {
+    await db.insert(schema.photos).values(body.data.photos.map((p, i) => ({ homeId: id, url: p.url, alt: p.alt || `${home.name}, photo ${i + 1}`, category: "living", sortOrder: i })));
+  }
+  return c.json({ ok: true, photos: body.data.photos.length });
+});
+
+// Locations shown as cards under the home page hero.
+adminRoutes.get("/locations", async (c) => {
+  const [rows, counts] = await Promise.all([
+    db.select().from(schema.locations).orderBy(asc(schema.locations.sortOrder), asc(schema.locations.name)),
+    db.select({ locationId: schema.homes.locationId, n: count() }).from(schema.homes).groupBy(schema.homes.locationId),
+  ]);
+  return c.json(rows.map((l) => ({ ...l, homes: counts.find((x) => x.locationId === l.id)?.n ?? 0 })));
+});
+
+adminRoutes.post("/locations", async (c) => {
+  const body = locationBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  const slug = body.data.slug ?? slugify(body.data.name);
+  const [taken] = await db.select({ id: schema.locations.id }).from(schema.locations).where(eq(schema.locations.slug, slug));
+  if (taken) return c.json({ error: "A location with that name already exists." }, 409);
+  const [row] = await db.insert(schema.locations).values({ ...body.data, slug }).returning();
+  return c.json(row, 201);
+});
+
+adminRoutes.put("/locations/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = locationBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!Number.isInteger(id) || id < 1) return c.json({ error: "Location not found." }, 404);
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  const { slug, ...rest } = body.data; // the web address stays the same, so shared links keep working
+  const [row] = await db.update(schema.locations).set(rest).where(eq(schema.locations.id, id)).returning();
+  return row ? c.json(row) : c.json({ error: "Location not found." }, 404);
+});
+
+adminRoutes.delete("/locations/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id < 1) return c.json({ error: "Location not found." }, 404);
+  const [inUse] = await db.select({ n: count() }).from(schema.homes).where(eq(schema.homes.locationId, id));
+  if (inUse.n) return c.json({ error: `Move its ${inUse.n} ${inUse.n === 1 ? "home" : "homes"} to another location first.` }, 409);
+  const gone = await db.delete(schema.locations).where(eq(schema.locations.id, id)).returning({ id: schema.locations.id });
+  return gone.length ? c.json({ ok: true }) : c.json({ error: "Location not found." }, 404);
 });
 
 adminRoutes.get("/blocked-dates", async (c) => {
@@ -86,7 +200,7 @@ adminRoutes.patch("/enquiries/:id", async (c) => {
 
 adminRoutes.put("/homes/:id", async (c) => {
   const id = Number(c.req.param("id"));
-  const body = homeUpdateBody.safeParse(await c.req.json().catch(() => ({})));
+  const body = homeEditBody.safeParse(await c.req.json().catch(() => ({})));
   if (!Number.isInteger(id) || !body.success) return c.json({ error: body.success ? "Invalid home." : body.error.issues[0]?.message }, 400);
   const [row] = await db.update(schema.homes).set({ ...body.data, updatedAt: new Date() }).where(eq(schema.homes.id, id)).returning();
   if (!row) return c.json({ error: "Home not found." }, 404);

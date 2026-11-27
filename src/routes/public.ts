@@ -1,0 +1,191 @@
+// Public API used by the guest website.
+import { Hono } from "hono";
+import { and, asc, eq, gte, isNull, lte, or } from "drizzle-orm";
+import { db, schema } from "../db/client.js";
+import { addDays, nightsBetween, todayIst } from "../lib/dates.js";
+import { blockedNights, buildQuote, getSettings, QuoteError } from "../lib/pricing.js";
+import { availabilityQuery, enquiryBody, holidaysQuery, quoteBody, reviewsQuery, slugParam } from "../lib/validation.js";
+import { rateLimit } from "../lib/rateLimit.js";
+import { notifyHost } from "../lib/notify.js";
+
+export const publicRoutes = new Hono();
+
+const cardFields = {
+  id: schema.homes.id,
+  slug: schema.homes.slug,
+  name: schema.homes.name,
+  tagline: schema.homes.tagline,
+  summary: schema.homes.summary,
+  maxGuests: schema.homes.maxGuests,
+  bedrooms: schema.homes.bedrooms,
+  beds: schema.homes.beds,
+  bathrooms: schema.homes.bathrooms,
+  nightlyPrice: schema.homes.nightlyPrice,
+  weekendPrice: schema.homes.weekendPrice,
+  compareAtPrice: schema.homes.compareAtPrice,
+  minNights: schema.homes.minNights,
+  view: schema.homes.view,
+  wifiMbps: schema.homes.wifiMbps,
+  highlights: schema.homes.highlights,
+  goodFor: schema.homes.goodFor,
+  coverPhoto: schema.homes.coverPhoto,
+};
+
+async function findHome(slug: string) {
+  const [home] = await db
+    .select()
+    .from(schema.homes)
+    .where(and(eq(schema.homes.slug, slug), eq(schema.homes.isActive, true)));
+  return home;
+}
+
+publicRoutes.get("/site", async (c) => {
+  const s = await getSettings();
+  const count = await db.$count(schema.reviews);
+  return c.json({
+    hostName: s.host_name ?? "",
+    phone: s.phone ?? "",
+    email: s.email ?? "",
+    whatsappNumber: s.whatsapp_number ?? "",
+    taxPercent: Number(s.tax_percent ?? 0),
+    advancePercent: Number(s.advance_percent ?? 30),
+    reviewCount: count,
+  });
+});
+
+publicRoutes.get("/homes", async (c) => {
+  const rows = await db.select(cardFields).from(schema.homes).where(eq(schema.homes.isActive, true)).orderBy(asc(schema.homes.sortOrder));
+  return c.json(rows);
+});
+
+publicRoutes.get("/homes/:slug", async (c) => {
+  const parsed = slugParam.safeParse(c.req.param());
+  if (!parsed.success) return c.json({ error: "Home not found." }, 404);
+  const home = await findHome(parsed.data.slug);
+  if (!home) return c.json({ error: "Home not found." }, 404);
+  const [rooms, photos, amenities, reviews] = await Promise.all([
+    db.select().from(schema.rooms).where(eq(schema.rooms.homeId, home.id)).orderBy(asc(schema.rooms.sortOrder)),
+    db.select().from(schema.photos).where(eq(schema.photos.homeId, home.id)).orderBy(asc(schema.photos.sortOrder)),
+    db.select().from(schema.amenities).where(eq(schema.amenities.homeId, home.id)),
+    db
+      .select()
+      .from(schema.reviews)
+      .where(or(eq(schema.reviews.homeId, home.id), isNull(schema.reviews.homeId)))
+      .orderBy(asc(schema.reviews.sortOrder)),
+  ]);
+  const { icalUrl: _ical, ...publicHome } = home; // never expose the private calendar link
+  return c.json({ ...publicHome, rooms, photos, amenities, reviews });
+});
+
+publicRoutes.get("/homes/:slug/availability", async (c) => {
+  const slug = slugParam.safeParse(c.req.param());
+  const q = availabilityQuery.safeParse(c.req.query());
+  if (!slug.success) return c.json({ error: "Home not found." }, 404);
+  if (!q.success) return c.json({ error: "Send from and to dates as YYYY-MM-DD." }, 400);
+  const { from, to } = q.data;
+  if (to < from || nightsBetween(from, to).length > 400) return c.json({ error: "Choose a range of up to 400 days." }, 400);
+  const home = await findHome(slug.data.slug);
+  if (!home) return c.json({ error: "Home not found." }, 404);
+  const booked = await blockedNights(home.id, from, to);
+  return c.json({ slug: home.slug, from, to, booked, minNights: home.minNights, today: todayIst() });
+});
+
+publicRoutes.post("/quote", rateLimit(60, 60_000), async (c) => {
+  const body = quoteBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  const home = await findHome(body.data.slug);
+  if (!home) return c.json({ error: "Home not found." }, 404);
+  try {
+    return c.json(await buildQuote(home, body.data.checkIn, body.data.checkOut, body.data.guests));
+  } catch (e) {
+    if (e instanceof QuoteError) return c.json({ error: e.message, code: e.code, ...e.extra }, 409);
+    throw e;
+  }
+});
+
+publicRoutes.post("/enquiries", rateLimit(5, 10 * 60_000), async (c) => {
+  const body = enquiryBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  if (body.data.website) return c.json({ ok: true }); // bot filled the hidden field
+  const d = body.data;
+  if (d.adults + d.children !== d.guests) return c.json({ error: "Adults and children must add up to the number of guests." }, 400);
+  const home = await findHome(d.slug);
+  if (!home) return c.json({ error: "Home not found." }, 404);
+  let quote;
+  try {
+    quote = await buildQuote(home, d.checkIn, d.checkOut, d.guests);
+  } catch (e) {
+    if (e instanceof QuoteError) return c.json({ error: e.message, code: e.code, ...e.extra }, 409);
+    throw e;
+  }
+  const [row] = await db
+    .insert(schema.enquiries)
+    .values({
+      homeId: home.id,
+      checkIn: d.checkIn,
+      checkOut: d.checkOut,
+      adults: d.adults,
+      children: d.children,
+      name: d.name,
+      email: d.email,
+      phone: d.phone,
+      message: d.message,
+      quotedTotal: quote.total,
+      quote: JSON.stringify(quote),
+      sourcePage: d.sourcePage,
+    })
+    .returning({ id: schema.enquiries.id });
+  await notifyHost({ id: row.id, home: home.name, name: d.name, phone: d.phone, email: d.email, checkIn: d.checkIn, checkOut: d.checkOut, guests: d.guests, total: quote.total });
+  return c.json({ ok: true, enquiryId: row.id, quote }, 201);
+});
+
+publicRoutes.get("/reviews", async (c) => {
+  const q = reviewsQuery.safeParse(c.req.query());
+  if (!q.success) return c.json({ error: "Invalid filter." }, 400);
+  const conditions = [];
+  if (q.data.type) conditions.push(eq(schema.reviews.guestType, q.data.type));
+  if (q.data.home) {
+    const home = await findHome(q.data.home);
+    if (home) conditions.push(or(eq(schema.reviews.homeId, home.id), isNull(schema.reviews.homeId)));
+  }
+  const rows = await db
+    .select()
+    .from(schema.reviews)
+    .where(conditions.length ? and(...conditions) : undefined)
+    .orderBy(asc(schema.reviews.sortOrder));
+  return c.json(rows);
+});
+
+// Holidays for the date picker. Defaults to the next 13 months from today.
+publicRoutes.get("/holidays", async (c) => {
+  const q = holidaysQuery.safeParse(c.req.query());
+  if (!q.success) return c.json({ error: "Send from and to dates as YYYY-MM-DD." }, 400);
+  const from = q.data.from ?? todayIst();
+  const to = q.data.to ?? addDays(from, 400);
+  const rows = await db
+    .select({ day: schema.holidays.day, name: schema.holidays.name })
+    .from(schema.holidays)
+    .where(and(gte(schema.holidays.day, from), lte(schema.holidays.day, to)))
+    .orderBy(asc(schema.holidays.day));
+  return c.json(rows);
+});
+
+publicRoutes.get("/places", async (c) => {
+  const rows = await db.select().from(schema.places).orderBy(asc(schema.places.sortOrder));
+  return c.json(rows);
+});
+
+// Upcoming free weekends (Friday and Saturday nights) for each home, used on the home page.
+publicRoutes.get("/free-weekends", async (c) => {
+  const today = todayIst();
+  const end = addDays(today, 60);
+  const homes = await db.select({ id: schema.homes.id, slug: schema.homes.slug, name: schema.homes.name }).from(schema.homes).where(eq(schema.homes.isActive, true)).orderBy(asc(schema.homes.sortOrder));
+  const fridays = nightsBetween(today, end).filter((n) => new Date(n + "T00:00:00Z").getUTCDay() === 5);
+  const result = await Promise.all(
+    homes.map(async (h) => {
+      const booked = new Set(await blockedNights(h.id, today, end));
+      return { slug: h.slug, name: h.name, freeWeekends: fridays.filter((f) => !booked.has(f) && !booked.has(addDays(f, 1))).slice(0, 4) };
+    }),
+  );
+  return c.json(result);
+});

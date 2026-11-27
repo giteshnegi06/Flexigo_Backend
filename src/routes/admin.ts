@@ -1,0 +1,137 @@
+// Admin API (Phase 4 version). Used by the admin panel built in Phase 7.
+import { Hono } from "hono";
+import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
+import { db, schema } from "../db/client.js";
+import { checkPassword, issueToken, requireAdmin } from "../lib/auth.js";
+import { nightsBetween, addDays, todayIst } from "../lib/dates.js";
+import { rateLimit } from "../lib/rateLimit.js";
+import { blockBody, blockedQuery, enquiryStatusBody, holidayBody, homeUpdateBody, loginBody } from "../lib/validation.js";
+
+export const adminRoutes = new Hono();
+
+adminRoutes.post("/login", rateLimit(10, 15 * 60_000), async (c) => {
+  const body = loginBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success || !checkPassword(body.data.password)) return c.json({ error: "Wrong password." }, 401);
+  return c.json({ token: issueToken() });
+});
+
+adminRoutes.use("/*", async (c, next) => (c.req.path.endsWith("/login") ? next() : requireAdmin(c, next)));
+
+adminRoutes.get("/summary", async (c) => {
+  const today = todayIst();
+  const [newEnquiries, upcoming, homes] = await Promise.all([
+    db.$count(schema.enquiries, eq(schema.enquiries.status, "new")),
+    db.$count(schema.enquiries, and(eq(schema.enquiries.status, "booked"), gte(schema.enquiries.checkIn, today))),
+    db.$count(schema.homes, eq(schema.homes.isActive, true)),
+  ]);
+  const monthStart = today.slice(0, 8) + "01";
+  const monthEnd = addDays(addDays(monthStart, 32).slice(0, 8) + "01", -1);
+  const bookedNights = await db.$count(schema.blockedDates, and(gte(schema.blockedDates.night, monthStart), lte(schema.blockedDates.night, monthEnd)));
+  return c.json({ newEnquiries, upcomingStays: upcoming, activeHomes: homes, blockedNightsThisMonth: bookedNights, today });
+});
+
+adminRoutes.get("/homes", async (c) => {
+  const rows = await db.select().from(schema.homes).orderBy(asc(schema.homes.sortOrder));
+  return c.json(rows);
+});
+
+adminRoutes.get("/blocked-dates", async (c) => {
+  const q = blockedQuery.safeParse(c.req.query());
+  if (!q.success) return c.json({ error: "Send homeId, from and to." }, 400);
+  const rows = await db
+    .select({ night: schema.blockedDates.night, source: schema.blockedDates.source, note: schema.blockedDates.note })
+    .from(schema.blockedDates)
+    .where(and(eq(schema.blockedDates.homeId, q.data.homeId), gte(schema.blockedDates.night, q.data.from), lte(schema.blockedDates.night, q.data.to)))
+    .orderBy(asc(schema.blockedDates.night));
+  return c.json(rows);
+});
+
+adminRoutes.get("/enquiries", async (c) => {
+  const status = c.req.query("status");
+  const valid = ["new", "contacted", "booked", "closed"] as const;
+  const filter = valid.find((s) => s === status);
+  const rows = await db
+    .select({
+      id: schema.enquiries.id,
+      home: schema.homes.name,
+      checkIn: schema.enquiries.checkIn,
+      checkOut: schema.enquiries.checkOut,
+      adults: schema.enquiries.adults,
+      children: schema.enquiries.children,
+      name: schema.enquiries.name,
+      email: schema.enquiries.email,
+      phone: schema.enquiries.phone,
+      message: schema.enquiries.message,
+      quotedTotal: schema.enquiries.quotedTotal,
+      status: schema.enquiries.status,
+      sourcePage: schema.enquiries.sourcePage,
+      createdAt: schema.enquiries.createdAt,
+    })
+    .from(schema.enquiries)
+    .innerJoin(schema.homes, eq(schema.homes.id, schema.enquiries.homeId))
+    .where(filter ? eq(schema.enquiries.status, filter) : undefined)
+    .orderBy(desc(schema.enquiries.createdAt));
+  return c.json(rows);
+});
+
+adminRoutes.patch("/enquiries/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = enquiryStatusBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!Number.isInteger(id) || !body.success) return c.json({ error: "Invalid request." }, 400);
+  const [row] = await db.update(schema.enquiries).set({ status: body.data.status }).where(eq(schema.enquiries.id, id)).returning({ id: schema.enquiries.id, status: schema.enquiries.status });
+  if (!row) return c.json({ error: "Enquiry not found." }, 404);
+  return c.json(row);
+});
+
+adminRoutes.put("/homes/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = homeUpdateBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!Number.isInteger(id) || !body.success) return c.json({ error: body.success ? "Invalid home." : body.error.issues[0]?.message }, 400);
+  const [row] = await db.update(schema.homes).set({ ...body.data, updatedAt: new Date() }).where(eq(schema.homes.id, id)).returning();
+  if (!row) return c.json({ error: "Home not found." }, 404);
+  return c.json(row);
+});
+
+adminRoutes.post("/blocked-dates", async (c) => {
+  const body = blockBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  const { homeId, from, to, action, note } = body.data;
+  if (to < from) return c.json({ error: "End date must be on or after start date." }, 400);
+  const nights = nightsBetween(from, addDays(to, 1));
+  if (nights.length > 366) return c.json({ error: "Block up to one year at a time." }, 400);
+  if (action === "block") {
+    await db
+      .insert(schema.blockedDates)
+      .values(nights.map((night) => ({ homeId, night, source: "manual" as const, note })))
+      .onConflictDoNothing();
+  } else {
+    await db
+      .delete(schema.blockedDates)
+      .where(and(eq(schema.blockedDates.homeId, homeId), eq(schema.blockedDates.source, "manual"), gte(schema.blockedDates.night, from), lte(schema.blockedDates.night, to)));
+  }
+  return c.json({ ok: true, nights: nights.length, action });
+});
+
+// Holidays shown in the website date picker.
+adminRoutes.get("/holidays", async (c) => {
+  const rows = await db.select().from(schema.holidays).orderBy(asc(schema.holidays.day));
+  return c.json(rows);
+});
+
+adminRoutes.post("/holidays", async (c) => {
+  const body = holidayBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  const [row] = await db
+    .insert(schema.holidays)
+    .values(body.data)
+    .onConflictDoUpdate({ target: schema.holidays.day, set: { name: body.data.name } })
+    .returning();
+  return c.json(row, 201);
+});
+
+adminRoutes.delete("/holidays/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id < 1) return c.json({ error: "Holiday not found." }, 404);
+  const gone = await db.delete(schema.holidays).where(eq(schema.holidays.id, id)).returning({ id: schema.holidays.id });
+  return gone.length ? c.json({ ok: true }) : c.json({ error: "Holiday not found." }, 404);
+});

@@ -1,6 +1,10 @@
+/// <reference types="node" />
 // FlexiGo Stays API server.
 // Locally it starts its own Node server. On Vercel, the default export below is picked up automatically
 // (zero-config Hono) and every route runs as a Vercel Function, so no server is started there.
+// The Node types are loaded by the reference line above, resolved from this file, not from tsconfig "types":
+// Vercel type-checks through a temporary tsconfig in the OS temp folder, where "types": ["node"] cannot be found
+// (vercel/vercel#17846).
 import "dotenv/config";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";

@@ -3,6 +3,7 @@
 import {
   boolean,
   date,
+  doublePrecision,
   index,
   integer,
   pgEnum,
@@ -44,6 +45,10 @@ export const homes = pgTable("homes", {
   airbnbUrl: text("airbnb_url"),
   icalUrl: text("ical_url"),
   coverPhoto: text("cover_photo").notNull(),
+  // Map pin for the Location section. mapExact = false shows it as an approximate area until the host sets the real pin.
+  mapLat: doublePrecision("map_lat"),
+  mapLng: doublePrecision("map_lng"),
+  mapExact: boolean("map_exact").notNull().default(false),
   sortOrder: integer("sort_order").notNull().default(0),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -167,3 +172,30 @@ export const holidays = pgTable("holidays", {
   day: date("day").notNull().unique(),
   name: varchar("name", { length: 120 }).notNull(),
 });
+
+// Every website image that is not a home photo (hero, "a day here", seasons, collection panels).
+// The website reads these by key, so photos are changed from the admin panel, never in code.
+export const siteImages = pgTable("site_images", {
+  key: varchar("key", { length: 60 }).primaryKey(),
+  section: varchar("section", { length: 40 }).notNull(), // hero, day, season, collection
+  label: varchar("label", { length: 120 }).notNull(), // where it appears, shown in the admin panel
+  url: text("url").notNull(),
+  alt: varchar("alt", { length: 200 }).notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Messages from the "Get in touch" popup on the website.
+export const contactRequests = pgTable(
+  "contact_requests",
+  {
+    id: serial("id").primaryKey(),
+    name: varchar("name", { length: 120 }).notNull(),
+    phone: varchar("phone", { length: 30 }).notNull(),
+    message: text("message"),
+    status: enquiryStatusEnum("status").notNull().default("new"),
+    sourcePage: varchar("source_page", { length: 200 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("contact_requests_status").on(t.status)],
+);

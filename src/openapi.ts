@@ -1,7 +1,7 @@
 // OpenAPI 3.1 description of the API, shown with Swagger UI at /docs.
 // Request bodies are generated from the same Zod schemas the routes use, so the docs cannot drift from validation.
 import { z } from "zod";
-import { blockBody, enquiryBody, enquiryStatusBody, holidayBody, homeUpdateBody, loginBody, quoteBody } from "./lib/validation.js";
+import { blockBody, contactBody, enquiryBody, enquiryStatusBody, holidayBody, homeUpdateBody, loginBody, quoteBody, siteImageBody } from "./lib/validation.js";
 
 const json = (schema: z.ZodType) => ({ "application/json": { schema: z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }) } });
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
@@ -128,6 +128,42 @@ export function openApiDocument(serverUrl: string) {
           description: "Defaults to today through the next 400 days.",
           parameters: [{ name: "from", in: "query", required: false, schema: date }, { name: "to", in: "query", required: false, schema: date }],
           responses: { 200: ok("Holidays", { type: "array", items: { type: "object", properties: { day: date, name: { type: "string", example: "Christmas" } } } }), 400: err("Bad dates") },
+        },
+      },
+      "/api/images": {
+        get: {
+          tags: ["Content"], summary: "Website images other than home photos",
+          description: "Hero, \"a day here\", season and collection photos, by key. Changed from the admin panel.",
+          responses: { 200: ok("Images", { type: "array", items: { type: "object", properties: { key: { type: "string", example: "season-winter" }, url: { type: "string" }, alt: { type: "string" } } } }) },
+        },
+      },
+      "/api/contact": {
+        post: {
+          tags: ["Booking"], summary: "Send a \"Get in touch\" message (name and phone for a call back)",
+          requestBody: { required: true, content: json(contactBody) },
+          responses: { 201: ok("Saved"), 400: err("Invalid input"), 429: err("Too many requests") },
+        },
+      },
+      "/api/admin/images": {
+        get: { tags: ["Admin"], summary: "Website images and the hosts they may come from", security: admin, responses: { 200: ok("Images"), 401: err("Not signed in") } },
+      },
+      "/api/admin/images/{key}": {
+        patch: {
+          tags: ["Admin"], summary: "Change a website image's address or description", security: admin,
+          parameters: [{ name: "key", in: "path", required: true, schema: { type: "string" } }],
+          requestBody: { required: true, content: json(siteImageBody) },
+          responses: { 200: ok("Saved image"), 400: err("Invalid input"), 401: err("Not signed in"), 404: err("Image not found") },
+        },
+      },
+      "/api/admin/contact-requests": {
+        get: { tags: ["Admin"], summary: "\"Get in touch\" messages, newest first", security: admin, responses: { 200: ok("Messages"), 401: err("Not signed in") } },
+      },
+      "/api/admin/contact-requests/{id}": {
+        patch: {
+          tags: ["Admin"], summary: "Change a message's status", security: admin,
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+          requestBody: { required: true, content: json(enquiryStatusBody) },
+          responses: { 200: ok("Updated"), 400: err("Invalid input"), 401: err("Not signed in"), 404: err("Not found") },
         },
       },
       "/api/admin/holidays": {

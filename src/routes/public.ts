@@ -4,9 +4,9 @@ import { and, asc, eq, gte, isNull, lte, or } from "drizzle-orm";
 import { db, schema } from "../db/client.js";
 import { addDays, nightsBetween, todayIst } from "../lib/dates.js";
 import { blockedNights, buildQuote, getSettings, QuoteError } from "../lib/pricing.js";
-import { availabilityQuery, enquiryBody, holidaysQuery, quoteBody, reviewsQuery, slugParam } from "../lib/validation.js";
+import { availabilityQuery, contactBody, enquiryBody, holidaysQuery, quoteBody, reviewsQuery, slugParam } from "../lib/validation.js";
 import { rateLimit } from "../lib/rateLimit.js";
-import { notifyHost } from "../lib/notify.js";
+import { notifyContact, notifyHost } from "../lib/notify.js";
 
 export const publicRoutes = new Hono();
 
@@ -168,6 +168,26 @@ publicRoutes.get("/holidays", async (c) => {
     .where(and(gte(schema.holidays.day, from), lte(schema.holidays.day, to)))
     .orderBy(asc(schema.holidays.day));
   return c.json(rows);
+});
+
+// Website images other than home photos (hero, "a day here", seasons, collection panels), keyed for the website.
+publicRoutes.get("/images", async (c) => {
+  const rows = await db
+    .select({ key: schema.siteImages.key, url: schema.siteImages.url, alt: schema.siteImages.alt })
+    .from(schema.siteImages)
+    .orderBy(asc(schema.siteImages.sortOrder));
+  return c.json(rows);
+});
+
+// "Get in touch" popup: a name, a phone number and an optional message for the host to call back.
+publicRoutes.post("/contact", rateLimit(5, 10 * 60_000), async (c) => {
+  const body = contactBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  if (body.data.website) return c.json({ ok: true }); // bot filled the hidden field
+  const { name, phone, message, sourcePage } = body.data;
+  const [row] = await db.insert(schema.contactRequests).values({ name, phone, message: message || null, sourcePage }).returning({ id: schema.contactRequests.id });
+  await notifyContact({ id: row.id, name, phone, message });
+  return c.json({ ok: true, id: row.id }, 201);
 });
 
 publicRoutes.get("/places", async (c) => {

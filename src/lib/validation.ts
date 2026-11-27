@@ -60,9 +60,41 @@ export const homeUpdateBody = z
     wifiMbps: z.number().int().min(0).nullable(),
     icalUrl: z.string().url().nullable(),
     isActive: z.boolean(),
+    mapLat: z.number().min(-90).max(90).nullable(),
+    mapLng: z.number().min(-180).max(180).nullable(),
+    mapExact: z.boolean(),
   })
   .partial();
 
 export const holidaysQuery = z.object({ from: isoDate.optional(), to: isoDate.optional() });
 
 export const holidayBody = z.object({ day: isoDate, name: z.string().trim().min(2, "Give the holiday a name.").max(120) });
+
+// Website images must come from a host the website is set up to load (next.config.ts remotePatterns).
+export const IMAGE_HOSTS = ["www.flexigoholidays.com", "images.unsplash.com"];
+const imageUrl = z
+  .string()
+  .trim()
+  .url("Paste the full image address, starting with https://")
+  .refine((u) => {
+    try {
+      const url = new URL(u);
+      return url.protocol === "https:" && IMAGE_HOSTS.includes(url.hostname);
+    } catch {
+      return false;
+    }
+  }, `Images must be on ${IMAGE_HOSTS.join(" or ")}.`);
+
+export const imageKeyParam = z.object({ key: z.string().min(1).max(60).regex(/^[a-z0-9-]+$/) });
+export const siteImageBody = z.object({ url: imageUrl, alt: z.string().trim().min(3, "Describe the photo in a few words.").max(200) }).partial();
+
+export const contactBody = z.object({
+  name: z.string().trim().min(2, "Please enter your name.").max(120),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^[+\d][\d\s-]{6,20}$/, "Please enter a valid phone number."),
+  message: z.string().trim().max(1000).optional(),
+  sourcePage: z.string().max(200).optional(),
+  website: z.string().max(0).optional(), // honeypot: must stay empty
+});

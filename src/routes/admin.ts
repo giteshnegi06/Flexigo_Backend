@@ -5,7 +5,7 @@ import { db, schema } from "../db/client.js";
 import { checkPassword, issueToken, requireAdmin } from "../lib/auth.js";
 import { nightsBetween, addDays, todayIst } from "../lib/dates.js";
 import { rateLimit } from "../lib/rateLimit.js";
-import { blockBody, blockedQuery, enquiryStatusBody, holidayBody, homeUpdateBody, loginBody } from "../lib/validation.js";
+import { blockBody, blockedQuery, enquiryStatusBody, holidayBody, homeUpdateBody, IMAGE_HOSTS, imageKeyParam, loginBody, siteImageBody } from "../lib/validation.js";
 
 export const adminRoutes = new Hono();
 
@@ -19,15 +19,16 @@ adminRoutes.use("/*", async (c, next) => (c.req.path.endsWith("/login") ? next()
 
 adminRoutes.get("/summary", async (c) => {
   const today = todayIst();
-  const [newEnquiries, upcoming, homes] = await Promise.all([
+  const [newEnquiries, newMessages, upcoming, homes] = await Promise.all([
     db.$count(schema.enquiries, eq(schema.enquiries.status, "new")),
+    db.$count(schema.contactRequests, eq(schema.contactRequests.status, "new")),
     db.$count(schema.enquiries, and(eq(schema.enquiries.status, "booked"), gte(schema.enquiries.checkIn, today))),
     db.$count(schema.homes, eq(schema.homes.isActive, true)),
   ]);
   const monthStart = today.slice(0, 8) + "01";
   const monthEnd = addDays(addDays(monthStart, 32).slice(0, 8) + "01", -1);
   const bookedNights = await db.$count(schema.blockedDates, and(gte(schema.blockedDates.night, monthStart), lte(schema.blockedDates.night, monthEnd)));
-  return c.json({ newEnquiries, upcomingStays: upcoming, activeHomes: homes, blockedNightsThisMonth: bookedNights, today });
+  return c.json({ newEnquiries, newMessages, upcomingStays: upcoming, activeHomes: homes, blockedNightsThisMonth: bookedNights, today });
 });
 
 adminRoutes.get("/homes", async (c) => {
@@ -110,6 +111,41 @@ adminRoutes.post("/blocked-dates", async (c) => {
       .where(and(eq(schema.blockedDates.homeId, homeId), eq(schema.blockedDates.source, "manual"), gte(schema.blockedDates.night, from), lte(schema.blockedDates.night, to)));
   }
   return c.json({ ok: true, nights: nights.length, action });
+});
+
+// Website images (hero, "a day here", seasons, collection panels). Only the address and description change.
+adminRoutes.get("/images", async (c) => {
+  const rows = await db.select().from(schema.siteImages).orderBy(asc(schema.siteImages.sortOrder));
+  return c.json({ images: rows, allowedHosts: IMAGE_HOSTS });
+});
+
+adminRoutes.patch("/images/:key", async (c) => {
+  const key = imageKeyParam.safeParse(c.req.param());
+  const body = siteImageBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!key.success) return c.json({ error: "Image not found." }, 404);
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  if (!Object.keys(body.data).length) return c.json({ error: "Nothing to change." }, 400);
+  const [row] = await db
+    .update(schema.siteImages)
+    .set({ ...body.data, updatedAt: new Date() })
+    .where(eq(schema.siteImages.key, key.data.key))
+    .returning();
+  return row ? c.json(row) : c.json({ error: "Image not found." }, 404);
+});
+
+// Messages from the website's "Get in touch" popup.
+adminRoutes.get("/contact-requests", async (c) => {
+  const rows = await db.select().from(schema.contactRequests).orderBy(desc(schema.contactRequests.createdAt)).limit(300);
+  return c.json(rows);
+});
+
+adminRoutes.patch("/contact-requests/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = enquiryStatusBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!Number.isInteger(id) || id < 1) return c.json({ error: "Message not found." }, 404);
+  if (!body.success) return c.json({ error: "Unknown status." }, 400);
+  const [row] = await db.update(schema.contactRequests).set({ status: body.data.status }).where(eq(schema.contactRequests.id, id)).returning();
+  return row ? c.json(row) : c.json({ error: "Message not found." }, 404);
 });
 
 // Holidays shown in the website date picker.

@@ -3,6 +3,7 @@
 // Items marked CONFIRM must be checked with the client before launch.
 import { db, schema, usingNeon } from "./client.js";
 import { holidaysData } from "./holidays.js";
+import { mapPins, siteImagesData } from "./site-images.js";
 
 const IMG = "https://www.flexigoholidays.com/assets/img/room/";
 
@@ -190,12 +191,14 @@ async function seed() {
   await db.delete(schema.places);
   await db.delete(schema.settings);
   await db.delete(schema.holidays);
+  await db.delete(schema.siteImages);
+  await db.delete(schema.contactRequests);
 
   for (const h of homesData) {
     const { rooms, photos, ...home } = h;
     const [row] = await db
       .insert(schema.homes)
-      .values({ ...home, highlights: [...home.highlights], goodFor: [...home.goodFor] })
+      .values({ ...home, ...mapPins[home.slug], highlights: [...home.highlights], goodFor: [...home.goodFor] })
       .returning({ id: schema.homes.id });
     await db.insert(schema.rooms).values(rooms.map((r, i) => ({ ...r, homeId: row.id, sortOrder: i })));
     await db.insert(schema.photos).values(
@@ -217,7 +220,8 @@ async function seed() {
     { key: "email", value: "Info@flexigoholidays.com" },
   ]);
   await db.insert(schema.holidays).values(holidaysData);
-  console.log("Seed complete: 3 homes, rooms, photos, amenities, reviews, places, settings and holidays.");
+  await db.insert(schema.siteImages).values(siteImagesData);
+  console.log("Seed complete: 3 homes, rooms, photos, amenities, reviews, places, settings, holidays and site images.");
 }
 
 await seed();

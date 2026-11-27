@@ -15,6 +15,13 @@
       "when": 1795711285523,
       "tag": "0001_conscious_boom_boom",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795782310310,
+      "tag": "0002_same_havok",
+      "breakpoints": true
     }
   ]
 }

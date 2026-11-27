@@ -91,7 +91,8 @@ adminRoutes.post("/homes", async (c) => {
       sortOrder: last + 1,
     })
     .returning();
-  const all = [{ url: d.coverPhoto, alt: `${d.name}` }, ...photos.filter((p) => p.url !== d.coverPhoto)];
+  // Keep the gallery in the order it was arranged; the cover leads only when it is not already in the gallery.
+  const all = photos.some((p) => p.url === d.coverPhoto) ? photos : [{ url: d.coverPhoto, alt: d.name }, ...photos];
   await db.insert(schema.photos).values(all.map((p, i) => ({ homeId: home.id, url: p.url, alt: p.alt || `${d.name}, photo ${i + 1}`, category: "living", sortOrder: i })));
   await db.insert(schema.amenities).values(defaultAmenities.map(([group, label]) => ({ homeId: home.id, group, label })));
   return c.json(home, 201);
@@ -110,6 +111,32 @@ adminRoutes.put("/homes/:id/photos", async (c) => {
     await db.insert(schema.photos).values(body.data.photos.map((p, i) => ({ homeId: id, url: p.url, alt: p.alt || `${home.name}, photo ${i + 1}`, category: "living", sortOrder: i })));
   }
   return c.json({ ok: true, photos: body.data.photos.length });
+});
+
+// Photo upload. The admin panel shrinks photos to WebP before sending, so they are well under the limit.
+// The body is the image itself; its type is read from the first bytes, not trusted from the browser.
+const MAX_UPLOAD = 4 * 1024 * 1024; // Vercel accepts request bodies up to 4.5 MB
+function imageType(b: Buffer): string | null {
+  if (b.length < 12) return null;
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+  if (b.toString("ascii", 4, 8) === "ftyp" && /avi[fs]/.test(b.toString("ascii", 8, 12))) return "image/avif";
+  return null;
+}
+
+adminRoutes.post("/media", async (c) => {
+  const bytes = Buffer.from(await c.req.arrayBuffer());
+  if (!bytes.length) return c.json({ error: "Choose a photo to upload." }, 400);
+  if (bytes.length > MAX_UPLOAD) return c.json({ error: "That photo is too large. Use one under 4 MB." }, 413);
+  const mime = imageType(bytes);
+  if (!mime) return c.json({ error: "Upload a JPG, PNG, WebP or AVIF photo." }, 415);
+  const dim = (v: string | undefined) => (v && /^\d{1,5}$/.test(v) ? Number(v) : null);
+  const [row] = await db
+    .insert(schema.media)
+    .values({ mime, bytes, size: bytes.length, width: dim(c.req.query("w")), height: dim(c.req.query("h")) })
+    .returning({ id: schema.media.id });
+  return c.json({ id: row.id, url: `/api/media/${row.id}` }, 201);
 });
 
 // Locations shown as cards under the home page hero.

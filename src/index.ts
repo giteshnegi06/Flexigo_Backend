@@ -36,7 +36,11 @@ const allowed = [process.env.FRONTEND_URL || "http://localhost:3000", process.en
   .map(toOrigin);
 
 app.use("*", logger());
-app.use("*", secureHeaders());
+// Uploaded photos are shown on the website and in the admin panel, which are other sites, so only those
+// responses allow cross-origin use. Everything else keeps the stricter same-origin default.
+const strictHeaders = secureHeaders();
+const mediaHeaders = secureHeaders({ crossOriginResourcePolicy: "cross-origin" });
+app.use("*", (c, next) => (c.req.path.startsWith("/api/media/") ? mediaHeaders(c, next) : strictHeaders(c, next)));
 app.use("/api/*", cors({ origin: allowed, allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE"], allowHeaders: ["Content-Type", "Authorization"] }));
 
 app.get("/health", async (c) => {

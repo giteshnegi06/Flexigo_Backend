@@ -72,18 +72,20 @@ export const holidayBody = z.object({ day: isoDate, name: z.string().trim().min(
 
 // Website images must come from a host the website is set up to load (next.config.ts remotePatterns).
 export const IMAGE_HOSTS = ["www.flexigoholidays.com", "images.unsplash.com"];
+// Uploaded photos are stored as "/api/media/<id>"; the website and admin add the API address in front.
+export const MEDIA_PATH = /^\/api\/media\/\d+$/;
 const imageUrl = z
   .string()
   .trim()
-  .url("Paste the full image address, starting with https://")
   .refine((u) => {
+    if (MEDIA_PATH.test(u)) return true;
     try {
       const url = new URL(u);
       return url.protocol === "https:" && IMAGE_HOSTS.includes(url.hostname);
     } catch {
       return false;
     }
-  }, `Images must be on ${IMAGE_HOSTS.join(" or ")}.`);
+  }, `Upload the photo, or use an image address on ${IMAGE_HOSTS.join(" or ")}.`);
 
 export const imageKeyParam = z.object({ key: z.string().min(1).max(60).regex(/^[a-z0-9-]+$/) });
 export const siteImageBody = z.object({ url: imageUrl, alt: z.string().trim().min(3, "Describe the photo in a few words.").max(200) }).partial();
@@ -140,6 +142,12 @@ export const homeCreateBody = z.object({
   photos: photoList.default([]),
   highlights: z.array(z.string().trim().min(2).max(120)).max(8).default([]),
   isActive: z.boolean().default(true),
+  // The same optional details the Homes page can edit later, so a new home can be complete from the start.
+  wifiMbps: z.number().int().min(0).nullable().optional(),
+  icalUrl: z.string().url().nullable().optional(),
+  mapLat: z.number().min(-90).max(90).nullable().optional(),
+  mapLng: z.number().min(-180).max(180).nullable().optional(),
+  mapExact: z.boolean().default(false),
 });
 
 export const homeDetailsBody = z
@@ -151,6 +159,7 @@ export const homeDetailsBody = z
     bedrooms: z.number().int().min(0).max(20),
     bathrooms: z.number().int().min(0).max(20),
     coverPhoto: imageUrl,
+    highlights: z.array(z.string().trim().min(2).max(120)).max(8),
   })
   .partial();
 

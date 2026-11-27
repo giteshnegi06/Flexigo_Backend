@@ -214,6 +214,19 @@ publicRoutes.get("/holidays", async (c) => {
   return c.json(rows);
 });
 
+// An uploaded photo. The id never points to a different photo, so browsers and the website may cache it for a year.
+publicRoutes.get("/media/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id < 1) return c.json({ error: "Photo not found." }, 404);
+  const [row] = await db.select({ mime: schema.media.mime, bytes: schema.media.bytes }).from(schema.media).where(eq(schema.media.id, id));
+  if (!row) return c.json({ error: "Photo not found." }, 404);
+  return c.body(new Uint8Array(row.bytes), 200, {
+    "Content-Type": row.mime,
+    "Content-Length": String(row.bytes.length),
+    "Cache-Control": "public, max-age=31536000, immutable",
+  });
+});
+
 // Website images other than home photos (hero, "a day here", seasons, collection panels), keyed for the website.
 publicRoutes.get("/images", async (c) => {
   const rows = await db

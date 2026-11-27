@@ -133,6 +133,21 @@ export function openApiDocument(serverUrl: string) {
           responses: { 200: ok("Holidays", { type: "array", items: { type: "object", properties: { day: date, name: { type: "string", example: "Christmas" } } } }), 400: err("Bad dates") },
         },
       },
+      "/api/media/{id}": {
+        get: {
+          tags: ["Content"], summary: "An uploaded photo (cached for a year)",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+          responses: { 200: { description: "The image", content: { "image/webp": {}, "image/jpeg": {}, "image/png": {}, "image/avif": {} } }, 404: err("Photo not found") },
+        },
+      },
+      "/api/admin/media": {
+        post: {
+          tags: ["Admin"], security: admin, summary: "Upload a photo; returns the path to use in image fields",
+          description: "Send the image itself as the body (JPG, PNG, WebP or AVIF, up to 4 MB). Optional w and h query values record its size.",
+          requestBody: { required: true, content: { "image/webp": { schema: { type: "string", format: "binary" } } } },
+          responses: { 201: ok("Saved", { type: "object", properties: { id: { type: "integer" }, url: { type: "string", example: "/api/media/12" } } }), 400: err("No photo"), 413: err("Too large"), 415: err("Not an image") },
+        },
+      },
       "/api/locations": {
         get: { tags: ["Content"], summary: "Locations for the cards under the hero, with how many homes each has", responses: { 200: ok("Locations") } },
       },

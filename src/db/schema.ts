@@ -2,6 +2,7 @@
 // Change the database only through migrations: edit this file, then run `npm run db:generate`.
 import {
   boolean,
+  customType,
   date,
   doublePrecision,
   index,
@@ -216,3 +217,23 @@ export const contactRequests = pgTable(
   },
   (t) => [index("contact_requests_status").on(t.status)],
 );
+
+// Postgres bytea, read and written as a Node Buffer. Both drivers take the bytes as they are (Neon turns them
+// into hex itself); reading back accepts either raw bytes or the hex text ("\x...") some drivers return.
+const bytea = customType<{ data: Buffer; driverData: string | Uint8Array }>({
+  dataType: () => "bytea",
+  toDriver: (value) => value,
+  fromDriver: (value) => (typeof value === "string" ? Buffer.from(value.replace(/^\\x/, ""), "hex") : Buffer.from(value)),
+});
+
+// Photos uploaded from the admin panel, stored in the database itself and served by GET /api/media/:id.
+// Each upload gets a new id, so a photo at a given address never changes and can be cached for a year.
+export const media = pgTable("media", {
+  id: serial("id").primaryKey(),
+  mime: varchar("mime", { length: 40 }).notNull(),
+  bytes: bytea("bytes").notNull(),
+  size: integer("size").notNull(),
+  width: integer("width"),
+  height: integer("height"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

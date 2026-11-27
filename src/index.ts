@@ -1,4 +1,6 @@
 // FlexiGo Stays API server.
+// Locally it starts its own Node server. On Vercel, the default export below is picked up automatically
+// (zero-config Hono) and every route runs as a Vercel Function, so no server is started there.
 import "dotenv/config";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
@@ -21,7 +23,7 @@ const allowed = [process.env.FRONTEND_URL ?? "http://localhost:3000", process.en
 
 app.use("*", logger());
 app.use("*", secureHeaders());
-app.use("/api/*", cors({ origin: allowed, allowMethods: ["GET", "POST", "PATCH", "PUT"], allowHeaders: ["Content-Type", "Authorization"] }));
+app.use("/api/*", cors({ origin: allowed, allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE"], allowHeaders: ["Content-Type", "Authorization"] }));
 
 app.get("/health", async (c) => {
   try {
@@ -47,5 +49,9 @@ app.onError((err, c) => {
   return c.json({ error: "Something went wrong. Please try again." }, 500);
 });
 
-const port = Number(process.env.PORT ?? 4000);
-serve({ fetch: app.fetch, port }, () => console.log(`FlexiGo Stays API on http://localhost:${port} (${usingNeon ? "Neon" : "local PGlite"})`));
+export default app;
+
+if (!process.env.VERCEL) {
+  const port = Number(process.env.PORT ?? 4000);
+  serve({ fetch: app.fetch, port }, () => console.log(`FlexiGo Stays API on http://localhost:${port} (${usingNeon ? "Neon" : "local PGlite"})`));
+}

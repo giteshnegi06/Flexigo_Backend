@@ -20,22 +20,33 @@ import { openApiDocument } from "./openapi.js";
 
 const app = new Hono();
 // Browsers may call the API only from the guest website and the admin panel.
-const allowed = [process.env.FRONTEND_URL ?? "http://localhost:3000", process.env.ADMIN_URL ?? "http://localhost:5173"]
+// Each address is reduced to its origin (scheme + host + port), so "https://site.vercel.app/" with a trailing
+// slash or a path still matches the Origin header browsers send ("https://site.vercel.app").
+function toOrigin(value: string) {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return value.replace(/\/+$/, "");
+  }
+}
+const allowed = [process.env.FRONTEND_URL || "http://localhost:3000", process.env.ADMIN_URL || "http://localhost:5173"]
   .flatMap((s) => s.split(","))
   .map((s) => s.trim())
-  .filter(Boolean);
+  .filter(Boolean)
+  .map(toOrigin);
 
 app.use("*", logger());
 app.use("*", secureHeaders());
 app.use("/api/*", cors({ origin: allowed, allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE"], allowHeaders: ["Content-Type", "Authorization"] }));
 
 app.get("/health", async (c) => {
-  if (dbProblem) return c.json({ ok: false, database: "not configured", problem: dbProblem }, 503);
+  // allowedOrigins: the website and admin addresses this API accepts browser requests from (FRONTEND_URL, ADMIN_URL).
+  if (dbProblem) return c.json({ ok: false, database: "not configured", problem: dbProblem, allowedOrigins: allowed }, 503);
   try {
     await db.execute(sql`select 1`);
-    return c.json({ ok: true, database: usingNeon ? "neon" : "local-pglite" });
+    return c.json({ ok: true, database: usingNeon ? "neon" : "local-pglite", allowedOrigins: allowed });
   } catch {
-    return c.json({ ok: false, database: "unreachable" }, 503);
+    return c.json({ ok: false, database: "unreachable", allowedOrigins: allowed }, 503);
   }
 });
 

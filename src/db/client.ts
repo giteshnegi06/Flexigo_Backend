@@ -8,16 +8,38 @@ import * as schema from "./schema.js";
 
 type Db = ReturnType<typeof drizzleNeon<typeof schema>>;
 
-const url = process.env.DATABASE_URL?.trim();
+// Accept the common ways the Neon string gets pasted: wrapped in quotes, or copied from the "psql ..." snippet.
+const url = process.env.DATABASE_URL?.trim()
+  .replace(/^psql\s+/, "")
+  .replace(/^["']|["']$/g, "")
+  .trim();
 
-export const usingNeon = Boolean(url && url.startsWith("postgres"));
+export const usingNeon = Boolean(url && /^postgres(ql)?:\/\//.test(url));
+
+/** Why the database is not available, if it is not. Shown by GET /health so a hosting mistake is easy to spot. */
+export let dbProblem: string | null = null;
+
+// A stand-in database that explains the problem when used, instead of crashing the whole API at startup.
+function unavailable(reason: string): Db {
+  dbProblem = reason;
+  return new Proxy({} as Db, {
+    get(_target, prop) {
+      if (prop === "then") return undefined; // so awaiting it does not throw
+      throw new Error(reason);
+    },
+  });
+}
 
 async function createDb(): Promise<Db> {
   if (usingNeon) {
     return drizzleNeon(neon(url!), { schema });
   }
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("DATABASE_URL must be set to the Neon connection string in production.");
+  if (process.env.VERCEL || process.env.NODE_ENV === "production") {
+    return unavailable(
+      url
+        ? "DATABASE_URL is set but is not a postgres:// connection string. Paste only the Neon pooled connection string (Neon console: Connect > Pooled connection), then redeploy."
+        : "DATABASE_URL is not set. Add the Neon pooled connection string in the hosting settings (Vercel: Project Settings > Environment Variables), then redeploy.",
+    );
   }
   // Module names held in variables so hosting bundlers (Vercel) do not try to pack PGlite, a development-only package.
   const pgliteModule = "@electric-sql/pglite";

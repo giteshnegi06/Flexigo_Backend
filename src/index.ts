@@ -12,7 +12,7 @@ import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { secureHeaders } from "hono/secure-headers";
 import { sql } from "drizzle-orm";
-import { db, usingNeon } from "./db/client.js";
+import { db, dbProblem, usingNeon } from "./db/client.js";
 import { publicRoutes } from "./routes/public.js";
 import { adminRoutes } from "./routes/admin.js";
 import { swaggerUI } from "@hono/swagger-ui";
@@ -30,6 +30,7 @@ app.use("*", secureHeaders());
 app.use("/api/*", cors({ origin: allowed, allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE"], allowHeaders: ["Content-Type", "Authorization"] }));
 
 app.get("/health", async (c) => {
+  if (dbProblem) return c.json({ ok: false, database: "not configured", problem: dbProblem }, 503);
   try {
     await db.execute(sql`select 1`);
     return c.json({ ok: true, database: usingNeon ? "neon" : "local-pglite" });
@@ -50,6 +51,7 @@ if (process.env.API_DOCS !== "off") {
 app.notFound((c) => c.json({ error: "Not found." }, 404));
 app.onError((err, c) => {
   console.error(err);
+  if (dbProblem) return c.json({ error: "The booking server is not set up yet. Please try again later." }, 503);
   return c.json({ error: "Something went wrong. Please try again." }, 500);
 });
 

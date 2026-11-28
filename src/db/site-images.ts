@@ -27,6 +27,8 @@ export const mapPins: Record<string, { mapLat: number; mapLng: number }> = {
 };
 
 // Shimla's first intro, kept so the content script can update it only if nobody has edited it since.
+// Shimla's first card photo (a general hill-town view), replaced by Christ Church on the Ridge.
+export const OLD_SHIMLA_IMAGE = UNSPLASH("1785651975012-c29d58796f39");
 export const OLD_SHIMLA_INTRO = "Holiday homes in a quiet gated community above Shimla, with valley views, home-cooked meals on request and Mall Road about 25 minutes away.";
 
 // Locations shown as cards under the hero. More can be added from the admin panel (Locations).
@@ -35,8 +37,8 @@ export const locationsData = [
     slug: "shimla",
     name: "Shimla",
     description: "Holiday properties in a quiet gated community above Shimla, with valley views, home-cooked meals on request and Mall Road about 25 minutes away.",
-    image: UNSPLASH("1785651975012-c29d58796f39"),
-    imageAlt: "Shimla's hillside town among misty mountains",
+    image: UNSPLASH("1652448983296-6e8376fc77a0"),
+    imageAlt: "Christ Church on the Ridge in Shimla at sunset",
     sortOrder: 0,
   },
   // More places in Himachal Pradesh. Until properties are added to them, their cards say "Coming soon".

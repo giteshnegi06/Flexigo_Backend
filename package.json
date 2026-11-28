@@ -13,6 +13,7 @@
     "db:seed": "tsx src/db/seed.ts",
     "db:holidays": "tsx src/db/seed-holidays.ts",
     "db:content": "tsx src/db/seed-content.ts",
+    "site:refresh": "tsx src/db/refresh-site.ts",
     "db:setup": "npm run db:migrate && npm run db:seed"
   },
   "dependencies": {

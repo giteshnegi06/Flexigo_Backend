@@ -21,6 +21,7 @@ import {
   slugify,
 } from "../lib/validation.js";
 import { defaultAmenities } from "../db/defaults.js";
+import { refreshWebsite } from "../lib/refresh-website.js";
 
 export const adminRoutes = new Hono();
 
@@ -31,6 +32,14 @@ adminRoutes.post("/login", rateLimit(10, 15 * 60_000), async (c) => {
 });
 
 adminRoutes.use("/*", async (c, next) => (c.req.path.endsWith("/login") ? next() : requireAdmin(c, next)));
+
+// After a successful save that changes what guests see, ask the website to refresh its copy straight away.
+// Enquiry and message statuses, photo uploads (not yet used anywhere) and sign-in do not change the website.
+const adminOnly = /\/(login|media|enquiries(\/\d+)?|contact-requests(\/\d+)?)$/;
+adminRoutes.use("/*", async (c, next) => {
+  await next();
+  if (c.req.method !== "GET" && c.res.status < 400 && !adminOnly.test(c.req.path)) await refreshWebsite();
+});
 
 adminRoutes.get("/summary", async (c) => {
   const today = todayIst();

@@ -103,9 +103,9 @@ publicRoutes.get("/locations/:slug", async (c) => {
 
 publicRoutes.get("/homes/:slug", async (c) => {
   const parsed = slugParam.safeParse(c.req.param());
-  if (!parsed.success) return c.json({ error: "Home not found." }, 404);
+  if (!parsed.success) return c.json({ error: "Property not found." }, 404);
   const home = await findHome(parsed.data.slug);
-  if (!home) return c.json({ error: "Home not found." }, 404);
+  if (!home) return c.json({ error: "Property not found." }, 404);
   const [rooms, photos, amenities, reviews] = await Promise.all([
     db.select().from(schema.rooms).where(eq(schema.rooms.homeId, home.id)).orderBy(asc(schema.rooms.sortOrder)),
     db.select().from(schema.photos).where(eq(schema.photos.homeId, home.id)).orderBy(asc(schema.photos.sortOrder)),
@@ -124,12 +124,12 @@ publicRoutes.get("/homes/:slug", async (c) => {
 publicRoutes.get("/homes/:slug/availability", async (c) => {
   const slug = slugParam.safeParse(c.req.param());
   const q = availabilityQuery.safeParse(c.req.query());
-  if (!slug.success) return c.json({ error: "Home not found." }, 404);
+  if (!slug.success) return c.json({ error: "Property not found." }, 404);
   if (!q.success) return c.json({ error: "Send from and to dates as YYYY-MM-DD." }, 400);
   const { from, to } = q.data;
   if (to < from || nightsBetween(from, to).length > 400) return c.json({ error: "Choose a range of up to 400 days." }, 400);
   const home = await findHome(slug.data.slug);
-  if (!home) return c.json({ error: "Home not found." }, 404);
+  if (!home) return c.json({ error: "Property not found." }, 404);
   const booked = await blockedNights(home.id, from, to);
   return c.json({ slug: home.slug, from, to, booked, minNights: home.minNights, today: todayIst() });
 });
@@ -138,7 +138,7 @@ publicRoutes.post("/quote", rateLimit(60, 60_000), async (c) => {
   const body = quoteBody.safeParse(await c.req.json().catch(() => ({})));
   if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
   const home = await findHome(body.data.slug);
-  if (!home) return c.json({ error: "Home not found." }, 404);
+  if (!home) return c.json({ error: "Property not found." }, 404);
   try {
     return c.json(await buildQuote(home, body.data.checkIn, body.data.checkOut, body.data.guests));
   } catch (e) {
@@ -154,7 +154,7 @@ publicRoutes.post("/enquiries", rateLimit(5, 10 * 60_000), async (c) => {
   const d = body.data;
   if (d.adults + d.children !== d.guests) return c.json({ error: "Adults and children must add up to the number of guests." }, 400);
   const home = await findHome(d.slug);
-  if (!home) return c.json({ error: "Home not found." }, 404);
+  if (!home) return c.json({ error: "Property not found." }, 404);
   let quote;
   try {
     quote = await buildQuote(home, d.checkIn, d.checkOut, d.guests);

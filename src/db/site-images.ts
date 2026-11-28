@@ -26,14 +26,66 @@ export const mapPins: Record<string, { mapLat: number; mapLng: number }> = {
   "white-breeze-3bhk": { mapLat: 31.06986, mapLng: 77.17978 },
 };
 
-// The first location. More are added from the admin panel (Locations).
+// Shimla's first intro, kept so the content script can update it only if nobody has edited it since.
+export const OLD_SHIMLA_INTRO = "Holiday homes in a quiet gated community above Shimla, with valley views, home-cooked meals on request and Mall Road about 25 minutes away.";
+
+// Locations shown as cards under the hero. More can be added from the admin panel (Locations).
 export const locationsData = [
   {
     slug: "shimla",
     name: "Shimla",
-    description: "Holiday homes in a quiet gated community above Shimla, with valley views, home-cooked meals on request and Mall Road about 25 minutes away.",
+    description: "Holiday properties in a quiet gated community above Shimla, with valley views, home-cooked meals on request and Mall Road about 25 minutes away.",
     image: UNSPLASH("1785651975012-c29d58796f39"),
     imageAlt: "Shimla's hillside town among misty mountains",
     sortOrder: 0,
+  },
+  // More places in Himachal Pradesh. Until properties are added to them, their cards say "Coming soon".
+  {
+    slug: "manali",
+    name: "Manali",
+    description: "Snow peaks, deodar forests and the Beas river, with the cafes of Old Manali and Solang Valley close by.",
+    image: UNSPLASH("1773739967497-e09144a822d4"),
+    imageAlt: "Deodar trees below the snow-capped mountains around Manali",
+    sortOrder: 1,
+  },
+  {
+    slug: "kasauli",
+    name: "Kasauli",
+    description: "A quiet hill town among pine forests, with sunset views over the plains and easy weekend drives from Chandigarh.",
+    image: UNSPLASH("1637204329780-e82358c50ee3"),
+    imageAlt: "Green hills and low clouds around Kasauli",
+    sortOrder: 2,
+  },
+  {
+    slug: "dharamshala",
+    name: "Dharamshala",
+    description: "McLeod Ganj, monasteries and mountain cafes below the Dhauladhar range, with one of the world's most scenic cricket grounds.",
+    image: UNSPLASH("1625401586082-9a9b17bc4ce5"),
+    imageAlt: "The Dharamshala cricket stadium with the snowy Dhauladhar range behind",
+    sortOrder: 3,
+  },
+  {
+    slug: "dalhousie",
+    name: "Dalhousie",
+    description: "An old hill station among pine and oak forests, a short drive from the meadows of Khajjiar.",
+    image: UNSPLASH("1647264815094-4b8ca7391247"),
+    imageAlt: "Dalhousie town on a forested mountainside",
+    sortOrder: 4,
+  },
+  {
+    slug: "kasol",
+    name: "Kasol",
+    description: "A riverside village in the Parvati Valley, known for its cafes, pine forests and the trek to Kheerganga.",
+    image: UNSPLASH("1612638039814-1a67ea727114"),
+    imageAlt: "The Parvati river between pine forests near Kasol",
+    sortOrder: 5,
+  },
+  {
+    slug: "spiti-valley",
+    name: "Spiti Valley",
+    description: "A high mountain desert with ancient monasteries such as Key, clear night skies and long road trips.",
+    image: UNSPLASH("1653844573020-71f77a0ccb8c"),
+    imageAlt: "Key Monastery on a rocky hill with snow-capped mountains behind",
+    sortOrder: 6,
   },
 ];

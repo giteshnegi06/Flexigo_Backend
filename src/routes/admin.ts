@@ -74,7 +74,7 @@ adminRoutes.post("/homes", async (c) => {
   if (!place) return c.json({ error: "Choose a location." }, 400);
   if (slug) {
     const [taken] = await db.select({ id: schema.homes.id }).from(schema.homes).where(eq(schema.homes.slug, slug));
-    if (taken) return c.json({ error: "Another home already uses that web address." }, 409);
+    if (taken) return c.json({ error: "Another property already uses that web address." }, 409);
   }
   const [{ last }] = await db.select({ last: count() }).from(schema.homes);
   const [home] = await db
@@ -102,10 +102,10 @@ adminRoutes.post("/homes", async (c) => {
 adminRoutes.put("/homes/:id/photos", async (c) => {
   const id = Number(c.req.param("id"));
   const body = homePhotosBody.safeParse(await c.req.json().catch(() => ({})));
-  if (!Number.isInteger(id) || id < 1) return c.json({ error: "Home not found." }, 404);
+  if (!Number.isInteger(id) || id < 1) return c.json({ error: "Property not found." }, 404);
   if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
   const [home] = await db.select({ id: schema.homes.id, name: schema.homes.name }).from(schema.homes).where(eq(schema.homes.id, id));
-  if (!home) return c.json({ error: "Home not found." }, 404);
+  if (!home) return c.json({ error: "Property not found." }, 404);
   await db.delete(schema.photos).where(eq(schema.photos.homeId, id));
   if (body.data.photos.length) {
     await db.insert(schema.photos).values(body.data.photos.map((p, i) => ({ homeId: id, url: p.url, alt: p.alt || `${home.name}, photo ${i + 1}`, category: "living", sortOrder: i })));
@@ -172,7 +172,7 @@ adminRoutes.delete("/locations/:id", async (c) => {
   const id = Number(c.req.param("id"));
   if (!Number.isInteger(id) || id < 1) return c.json({ error: "Location not found." }, 404);
   const [inUse] = await db.select({ n: count() }).from(schema.homes).where(eq(schema.homes.locationId, id));
-  if (inUse.n) return c.json({ error: `Move its ${inUse.n} ${inUse.n === 1 ? "home" : "homes"} to another location first.` }, 409);
+  if (inUse.n) return c.json({ error: `Move its ${inUse.n} ${inUse.n === 1 ? "property" : "properties"} to another location first.` }, 409);
   const gone = await db.delete(schema.locations).where(eq(schema.locations.id, id)).returning({ id: schema.locations.id });
   return gone.length ? c.json({ ok: true }) : c.json({ error: "Location not found." }, 404);
 });
@@ -228,9 +228,9 @@ adminRoutes.patch("/enquiries/:id", async (c) => {
 adminRoutes.put("/homes/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const body = homeEditBody.safeParse(await c.req.json().catch(() => ({})));
-  if (!Number.isInteger(id) || !body.success) return c.json({ error: body.success ? "Invalid home." : body.error.issues[0]?.message }, 400);
+  if (!Number.isInteger(id) || !body.success) return c.json({ error: body.success ? "Invalid property." : body.error.issues[0]?.message }, 400);
   const [row] = await db.update(schema.homes).set({ ...body.data, updatedAt: new Date() }).where(eq(schema.homes.id, id)).returning();
-  if (!row) return c.json({ error: "Home not found." }, 404);
+  if (!row) return c.json({ error: "Property not found." }, 404);
   return c.json(row);
 });
 

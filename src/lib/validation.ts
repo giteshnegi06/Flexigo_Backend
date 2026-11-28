@@ -124,7 +124,7 @@ export const locationBody = z.object({
 const photoList = z.array(z.object({ url: imageUrl, alt: z.string().trim().max(200).optional() })).max(40);
 
 export const homeCreateBody = z.object({
-  name: z.string().trim().min(2, "Give the home a name.").max(120),
+  name: z.string().trim().min(2, "Give the property a name.").max(120),
   slug: slugText.optional(),
   locationId: z.number().int().positive("Choose a location."),
   propertyType: z.enum(["apartment", "villa"]),

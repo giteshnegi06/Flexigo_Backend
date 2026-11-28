@@ -1,8 +1,8 @@
 // Adds the website images, the first location and the homes' approximate map pins without touching any other data.
 // Safe to run again: images already in the database and pins already set are kept as they are.
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db, schema } from "./client.js";
-import { locationsData, mapPins, OLD_SHIMLA_IMAGE, OLD_SHIMLA_INTRO, siteImagesData } from "./site-images.js";
+import { locationsData, mapPins, OLD_SHIMLA_IMAGES, OLD_SHIMLA_INTRO, siteImagesData } from "./site-images.js";
 
 const added = await db.insert(schema.siteImages).values(siteImagesData).onConflictDoNothing().returning({ key: schema.siteImages.key });
 console.log(`Site images: ${added.length} added, ${siteImagesData.length - added.length} already there.`);
@@ -24,7 +24,7 @@ const shimlaIntro = shimla0.description;
 const photo = await db
   .update(schema.locations)
   .set({ image: shimla0.image, imageAlt: shimla0.imageAlt })
-  .where(and(eq(schema.locations.slug, "shimla"), eq(schema.locations.image, OLD_SHIMLA_IMAGE)))
+  .where(and(eq(schema.locations.slug, "shimla"), inArray(schema.locations.image, OLD_SHIMLA_IMAGES)))
   .returning({ id: schema.locations.id });
 console.log(`Shimla card photo: ${photo.length ? "updated" : "unchanged (already set)"}`);
 await db.update(schema.locations).set({ description: shimlaIntro }).where(and(eq(schema.locations.slug, "shimla"), eq(schema.locations.description, OLD_SHIMLA_INTRO)));

@@ -46,6 +46,7 @@ export const blockBody = z.object({
   note: z.string().max(200).optional(),
 });
 
+export const staysQuery = z.object({ from: isoDate, to: isoDate });
 export const blockedQuery = z.object({ homeId: z.coerce.number().int().positive(), from: isoDate, to: isoDate });
 
 export const homeUpdateBody = z

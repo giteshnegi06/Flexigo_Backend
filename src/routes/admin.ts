@@ -1,6 +1,6 @@
 // Admin API (Phase 4 version). Used by the admin panel built in Phase 7.
 import { Hono } from "hono";
-import { and, asc, count, desc, eq, gte, lte } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lt, lte } from "drizzle-orm";
 import { db, schema } from "../db/client.js";
 import { checkPassword, issueToken, requireAdmin } from "../lib/auth.js";
 import { nightsBetween, addDays, todayIst } from "../lib/dates.js";
@@ -19,6 +19,7 @@ import {
   loginBody,
   siteImageBody,
   slugify,
+  staysQuery,
 } from "../lib/validation.js";
 import { defaultAmenities } from "../db/defaults.js";
 import { refreshWebsite } from "../lib/refresh-website.js";
@@ -184,6 +185,48 @@ adminRoutes.delete("/locations/:id", async (c) => {
   if (inUse.n) return c.json({ error: `Move its ${inUse.n} ${inUse.n === 1 ? "property" : "properties"} to another location first.` }, 409);
   const gone = await db.delete(schema.locations).where(eq(schema.locations.id, id)).returning({ id: schema.locations.id });
   return gone.length ? c.json({ ok: true }) : c.json({ error: "Location not found." }, 404);
+});
+
+// Everything the stay timeline needs for a date range: each active property, the enquiries that touch the
+// range (booked ones are stays; new and contacted ones are tentative) and blocked nights grouped into runs.
+adminRoutes.get("/stays", async (c) => {
+  const q = staysQuery.safeParse(c.req.query());
+  if (!q.success || q.data.to < q.data.from) return c.json({ error: "Send from and to dates." }, 400);
+  const { from, to } = q.data;
+  if (nightsBetween(from, to).length > 93) return c.json({ error: "Ask for up to three months at a time." }, 400);
+  const [homes, stays, nights] = await Promise.all([
+    db.select({ id: schema.homes.id, name: schema.homes.name, coverPhoto: schema.homes.coverPhoto }).from(schema.homes).where(eq(schema.homes.isActive, true)).orderBy(asc(schema.homes.sortOrder), asc(schema.homes.id)),
+    db
+      .select({
+        id: schema.enquiries.id,
+        homeId: schema.enquiries.homeId,
+        name: schema.enquiries.name,
+        phone: schema.enquiries.phone,
+        checkIn: schema.enquiries.checkIn,
+        checkOut: schema.enquiries.checkOut,
+        adults: schema.enquiries.adults,
+        children: schema.enquiries.children,
+        quotedTotal: schema.enquiries.quotedTotal,
+        status: schema.enquiries.status,
+      })
+      .from(schema.enquiries)
+      .where(and(inArray(schema.enquiries.status, ["new", "contacted", "booked"]), lt(schema.enquiries.checkIn, addDays(to, 1)), gte(schema.enquiries.checkOut, from)))
+      .orderBy(asc(schema.enquiries.checkIn)),
+    db
+      .select({ homeId: schema.blockedDates.homeId, night: schema.blockedDates.night, source: schema.blockedDates.source, note: schema.blockedDates.note })
+      .from(schema.blockedDates)
+      .where(and(gte(schema.blockedDates.night, from), lte(schema.blockedDates.night, to)))
+      .orderBy(asc(schema.blockedDates.homeId), asc(schema.blockedDates.source), asc(schema.blockedDates.night)),
+  ]);
+  // Back-to-back nights with the same property, source and note become one block from its first night to the
+  // morning after its last.
+  const blocks: { homeId: number; source: string; note: string | null; from: string; to: string }[] = [];
+  for (const n of nights) {
+    const last = blocks.at(-1);
+    if (last && last.homeId === n.homeId && last.source === n.source && last.note === n.note && last.to === n.night) last.to = addDays(n.night, 1);
+    else blocks.push({ homeId: n.homeId, source: n.source, note: n.note, from: n.night, to: addDays(n.night, 1) });
+  }
+  return c.json({ today: todayIst(), homes, stays, blocks });
 });
 
 adminRoutes.get("/blocked-dates", async (c) => {

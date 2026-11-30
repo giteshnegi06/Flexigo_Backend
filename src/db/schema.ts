@@ -22,6 +22,8 @@ export const enquiryStatusEnum = pgEnum("enquiry_status", ["new", "contacted", "
 export const bookingStatusEnum = pgEnum("booking_status", ["pending", "confirmed", "cancelled"]);
 export const amenityGroupEnum = pgEnum("amenity_group", ["comfort", "kitchen", "work", "safety", "outside"]);
 export const propertyTypeEnum = pgEnum("property_type", ["apartment", "villa"]);
+// Reviews written by guests on the website wait as "pending" until the host publishes them in the admin panel.
+export const reviewStatusEnum = pgEnum("review_status", ["pending", "published", "hidden"]);
 
 // Places the homes are in (Shimla, and any added later). Shown as cards under the home page hero;
 // each card opens a page listing the homes there.
@@ -132,6 +134,9 @@ export const reviews = pgTable("reviews", {
   source: varchar("source", { length: 40 }).notNull().default("Airbnb"),
   stayMonth: varchar("stay_month", { length: 20 }).notNull(),
   sortOrder: integer("sort_order").notNull().default(0),
+  status: reviewStatusEnum("status").notNull().default("published"),
+  phone: varchar("phone", { length: 30 }), // optional, from the website form; only the host sees it
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const enquiries = pgTable(

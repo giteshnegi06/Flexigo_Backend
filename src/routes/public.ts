@@ -1,12 +1,12 @@
 // Public API used by the guest website.
 import { Hono } from "hono";
-import { and, asc, count, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, isNull, lte, or, type SQL } from "drizzle-orm";
 import { db, schema } from "../db/client.js";
 import { addDays, nightsBetween, todayIst } from "../lib/dates.js";
 import { blockedNights, buildQuote, getSettings, QuoteError } from "../lib/pricing.js";
-import { availabilityQuery, contactBody, enquiryBody, holidaysQuery, quoteBody, reviewsQuery, slugParam } from "../lib/validation.js";
+import { availabilityQuery, contactBody, enquiryBody, holidaysQuery, quoteBody, reviewsQuery, reviewSubmitBody, slugParam } from "../lib/validation.js";
 import { rateLimit } from "../lib/rateLimit.js";
-import { notifyContact, notifyHost } from "../lib/notify.js";
+import { notifyContact, notifyHost, notifyReview } from "../lib/notify.js";
 
 export const publicRoutes = new Hono();
 
@@ -48,7 +48,7 @@ async function findHome(slug: string) {
 
 publicRoutes.get("/site", async (c) => {
   const s = await getSettings();
-  const count = await db.$count(schema.reviews);
+  const count = await db.$count(schema.reviews, eq(schema.reviews.status, "published"));
   return c.json({
     hostName: s.host_name ?? "",
     phone: s.phone ?? "",
@@ -113,12 +113,12 @@ publicRoutes.get("/homes/:slug", async (c) => {
     db
       .select()
       .from(schema.reviews)
-      .where(or(eq(schema.reviews.homeId, home.id), isNull(schema.reviews.homeId)))
-      .orderBy(asc(schema.reviews.sortOrder)),
+      .where(and(eq(schema.reviews.status, "published"), or(eq(schema.reviews.homeId, home.id), isNull(schema.reviews.homeId))))
+      .orderBy(asc(schema.reviews.sortOrder), asc(schema.reviews.id)),
   ]);
   const { icalUrl: _ical, ...publicHome } = home; // never expose the private calendar link
   const [location] = home.locationId ? await db.select({ slug: schema.locations.slug, name: schema.locations.name }).from(schema.locations).where(eq(schema.locations.id, home.locationId)) : [];
-  return c.json({ ...publicHome, location: location ?? null, rooms, photos, amenities, reviews });
+  return c.json({ ...publicHome, location: location ?? null, rooms, photos, amenities, reviews: reviews.map(({ phone: _p, status: _s, ...r }) => r) });
 });
 
 publicRoutes.get("/homes/:slug/availability", async (c) => {
@@ -186,7 +186,7 @@ publicRoutes.post("/enquiries", rateLimit(5, 10 * 60_000), async (c) => {
 publicRoutes.get("/reviews", async (c) => {
   const q = reviewsQuery.safeParse(c.req.query());
   if (!q.success) return c.json({ error: "Invalid filter." }, 400);
-  const conditions = [];
+  const conditions: (SQL | undefined)[] = [eq(schema.reviews.status, "published")];
   if (q.data.type) conditions.push(eq(schema.reviews.guestType, q.data.type));
   if (q.data.home) {
     const home = await findHome(q.data.home);
@@ -195,9 +195,25 @@ publicRoutes.get("/reviews", async (c) => {
   const rows = await db
     .select()
     .from(schema.reviews)
-    .where(conditions.length ? and(...conditions) : undefined)
-    .orderBy(asc(schema.reviews.sortOrder));
-  return c.json(rows);
+    .where(and(...conditions))
+    .orderBy(asc(schema.reviews.sortOrder), asc(schema.reviews.id));
+  return c.json(rows.map(({ phone: _p, status: _s, ...r }) => r));
+});
+
+// A guest writes a review on a property's page. It waits for the host to publish it (admin panel > Reviews).
+publicRoutes.post("/reviews", rateLimit(5, 10 * 60_000), async (c) => {
+  const body = reviewSubmitBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  if (body.data.website) return c.json({ ok: true }); // bot filled the hidden field
+  const { slug, phone, website: _w, ...r } = body.data;
+  const home = await findHome(slug);
+  if (!home) return c.json({ error: "Property not found." }, 404);
+  const [row] = await db
+    .insert(schema.reviews)
+    .values({ ...r, homeId: home.id, source: "Website", status: "pending", phone: phone || null, sortOrder: 1000 })
+    .returning({ id: schema.reviews.id });
+  await notifyReview({ id: row.id, home: home.name, name: r.guestName, rating: r.rating, body: r.body });
+  return c.json({ ok: true, id: row.id }, 201);
 });
 
 // Holidays for the date picker. Defaults to the next 13 months from today.

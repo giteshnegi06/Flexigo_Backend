@@ -34,6 +34,25 @@ export const reviewsQuery = z.object({
   type: z.enum(["family", "couple", "workation", "friends", "general"]).optional(),
 });
 
+// A review written by a guest on a property's page. It is saved as pending until the host publishes it.
+export const reviewSubmitBody = z.object({
+  slug: z.string().min(1).max(80),
+  guestName: z.string().trim().min(2, "Please enter your name.").max(80),
+  guestType: z.enum(["family", "couple", "workation", "friends", "general"]).default("general"),
+  rating: z.number().int().min(1, "Please choose a star rating.").max(5),
+  body: z.string().trim().min(20, "Please write a little more about your stay (at least 20 characters).").max(2000),
+  stayMonth: z.string().trim().min(3, "Please choose when you stayed.").max(20),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^[+\d][\d\s-]{6,20}$/, "Please enter a valid phone number, or leave it empty.")
+    .optional()
+    .or(z.literal("")),
+  website: z.string().max(0).optional(), // honeypot: must stay empty
+});
+
+export const reviewStatusBody = z.object({ status: z.enum(["pending", "published", "hidden"]) });
+
 export const loginBody = z.object({ password: z.string().min(1).max(200) });
 
 export const enquiryStatusBody = z.object({ status: z.enum(["new", "contacted", "booked", "closed"]) });

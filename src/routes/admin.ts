@@ -17,6 +17,7 @@ import {
   imageKeyParam,
   locationBody,
   loginBody,
+  reviewStatusBody,
   siteImageBody,
   slugify,
   staysQuery,
@@ -44,16 +45,17 @@ adminRoutes.use("/*", async (c, next) => {
 
 adminRoutes.get("/summary", async (c) => {
   const today = todayIst();
-  const [newEnquiries, newMessages, upcoming, homes] = await Promise.all([
+  const [newEnquiries, newMessages, newReviews, upcoming, homes] = await Promise.all([
     db.$count(schema.enquiries, eq(schema.enquiries.status, "new")),
     db.$count(schema.contactRequests, eq(schema.contactRequests.status, "new")),
+    db.$count(schema.reviews, eq(schema.reviews.status, "pending")),
     db.$count(schema.enquiries, and(eq(schema.enquiries.status, "booked"), gte(schema.enquiries.checkIn, today))),
     db.$count(schema.homes, eq(schema.homes.isActive, true)),
   ]);
   const monthStart = today.slice(0, 8) + "01";
   const monthEnd = addDays(addDays(monthStart, 32).slice(0, 8) + "01", -1);
   const bookedNights = await db.$count(schema.blockedDates, and(gte(schema.blockedDates.night, monthStart), lte(schema.blockedDates.night, monthEnd)));
-  return c.json({ newEnquiries, newMessages, upcomingStays: upcoming, activeHomes: homes, blockedNightsThisMonth: bookedNights, today });
+  return c.json({ newEnquiries, newMessages, newReviews, upcomingStays: upcoming, activeHomes: homes, blockedNightsThisMonth: bookedNights, today });
 });
 
 // Every property with everything its page shows, so the admin form can edit it all in one place.
@@ -64,8 +66,8 @@ adminRoutes.get("/homes", async (c) => {
     db.select().from(schema.photos).orderBy(asc(schema.photos.sortOrder)),
     db.select().from(schema.rooms).orderBy(asc(schema.rooms.sortOrder), asc(schema.rooms.id)),
     db.select().from(schema.amenities).orderBy(asc(schema.amenities.id)),
-    db.select().from(schema.reviews).orderBy(asc(schema.reviews.sortOrder), asc(schema.reviews.id)),
-    db.$count(schema.reviews, isNull(schema.reviews.homeId)),
+    db.select().from(schema.reviews).where(eq(schema.reviews.status, "published")).orderBy(asc(schema.reviews.sortOrder), asc(schema.reviews.id)),
+    db.$count(schema.reviews, and(isNull(schema.reviews.homeId), eq(schema.reviews.status, "published"))),
   ]);
   return c.json(
     rows.map((h) => ({
@@ -97,7 +99,8 @@ async function saveLists(homeId: number, { rooms, amenities, reviews }: PageList
     if (unique.length) await db.insert(schema.amenities).values(unique.map((a) => ({ homeId, group: a.group, label: a.label })));
   }
   if (reviews) {
-    await db.delete(schema.reviews).where(eq(schema.reviews.homeId, homeId));
+    // Only published reviews are in the form; ones waiting on the Reviews page, or hidden there, are left alone.
+    await db.delete(schema.reviews).where(and(eq(schema.reviews.homeId, homeId), eq(schema.reviews.status, "published")));
     if (reviews.length) await db.insert(schema.reviews).values(reviews.map((r, i) => ({ ...r, homeId, sortOrder: 100 + i })));
   }
 }
@@ -379,6 +382,46 @@ adminRoutes.patch("/contact-requests/:id", async (c) => {
   if (!body.success) return c.json({ error: "Unknown status." }, 400);
   const [row] = await db.update(schema.contactRequests).set({ status: body.data.status }).where(eq(schema.contactRequests.id, id)).returning();
   return row ? c.json(row) : c.json({ error: "Message not found." }, 404);
+});
+
+// Reviews written by guests on the website, newest first, with the property name. Waiting ones are not on the website.
+adminRoutes.get("/reviews", async (c) => {
+  const rows = await db
+    .select({
+      id: schema.reviews.id,
+      home: schema.homes.name,
+      homeSlug: schema.homes.slug,
+      guestName: schema.reviews.guestName,
+      guestType: schema.reviews.guestType,
+      rating: schema.reviews.rating,
+      body: schema.reviews.body,
+      stayMonth: schema.reviews.stayMonth,
+      phone: schema.reviews.phone,
+      status: schema.reviews.status,
+      createdAt: schema.reviews.createdAt,
+    })
+    .from(schema.reviews)
+    .leftJoin(schema.homes, eq(schema.homes.id, schema.reviews.homeId))
+    .where(eq(schema.reviews.source, "Website"))
+    .orderBy(desc(schema.reviews.createdAt))
+    .limit(300);
+  return c.json(rows);
+});
+
+adminRoutes.patch("/reviews/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = reviewStatusBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!Number.isInteger(id) || id < 1) return c.json({ error: "Review not found." }, 404);
+  if (!body.success) return c.json({ error: "Unknown status." }, 400);
+  const [row] = await db.update(schema.reviews).set({ status: body.data.status }).where(eq(schema.reviews.id, id)).returning({ id: schema.reviews.id, status: schema.reviews.status });
+  return row ? c.json(row) : c.json({ error: "Review not found." }, 404);
+});
+
+adminRoutes.delete("/reviews/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id < 1) return c.json({ error: "Review not found." }, 404);
+  const [row] = await db.delete(schema.reviews).where(eq(schema.reviews.id, id)).returning({ id: schema.reviews.id });
+  return row ? c.json({ ok: true }) : c.json({ error: "Review not found." }, 404);
 });
 
 // Holidays shown in the website date picker.

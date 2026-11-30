@@ -1,4 +1,4 @@
-// Host notifications for new enquiries and "Get in touch" messages.
+// Host notifications for new enquiries, "Get in touch" messages and guest reviews waiting to be published.
 // Sent through Resend when RESEND_API_KEY, HOST_EMAIL and MAIL_FROM are set; until then they are logged.
 type EnquiryNote = {
   id: number;
@@ -45,4 +45,8 @@ export function notifyHost(e: EnquiryNote): Promise<void> {
 
 export function notifyContact(e: ContactNote): Promise<void> {
   return send("contact", `Call back request #${e.id}: ${e.name}`, `${e.name} (${e.phone}) asked to be contacted.${e.message ? `\n\n${e.message}` : ""}`);
+}
+
+export function notifyReview(r: { id: number; home: string; name: string; rating: number; body: string }): Promise<void> {
+  return send("review", `New review to check: ${r.name}, ${r.rating} stars, ${r.home}`, `${r.name} reviewed ${r.home} (${r.rating} out of 5):\n\n${r.body}\n\nPublish or hide it in the admin panel under Reviews.`);
 }

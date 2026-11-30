@@ -36,6 +36,13 @@
       "when": 1795785099068,
       "tag": "0004_daily_stardust",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796017536470,
+      "tag": "0005_exotic_dorian_gray",
+      "breakpoints": true
     }
   ]
 }

@@ -122,6 +122,38 @@ export const locationBody = z.object({
   isActive: z.boolean().default(true),
 });
 
+// The rest of a property's page: "A day here", rooms, amenities, house rules and times, reviews and links.
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 14:00.");
+const roomList = z
+  .array(z.object({ name: z.string().trim().min(1, "Give every room a name.").max(80), description: z.string().trim().max(600).default("") }))
+  .max(20);
+const amenityList = z
+  .array(z.object({ group: z.enum(["comfort", "kitchen", "work", "safety", "outside"]), label: z.string().trim().min(2).max(120) }))
+  .max(80);
+const reviewList = z
+  .array(
+    z.object({
+      guestName: z.string().trim().min(1, "Add the guest's name to every review.").max(80),
+      guestType: z.enum(["family", "couple", "workation", "friends", "general"]).default("general"),
+      rating: z.number().int().min(1).max(5),
+      body: z.string().trim().min(5, "Add the words of every review.").max(2000),
+      source: z.string().trim().min(2).max(40).default("Airbnb"),
+      stayMonth: z.string().trim().min(3, "Add when each guest stayed, like October 2026.").max(20),
+    }),
+  )
+  .max(40);
+const homePageFields = {
+  story: z.string().trim().max(3000),
+  checkInTime: time,
+  checkOutTime: time,
+  houseRules: z.array(z.string().trim().min(2).max(160)).max(15),
+  goodFor: z.array(z.enum(["family", "couple", "workation", "friends"])).max(4),
+  airbnbUrl: z.string().trim().url("The Airbnb listing link should start with https://").nullable(),
+  rooms: roomList,
+  amenities: amenityList,
+  reviews: reviewList,
+};
+
 const photoList = z.array(z.object({ url: imageUrl, alt: z.string().trim().max(200).optional() })).max(40);
 
 export const homeCreateBody = z.object({
@@ -149,6 +181,7 @@ export const homeCreateBody = z.object({
   mapLat: z.number().min(-90).max(90).nullable().optional(),
   mapLng: z.number().min(-180).max(180).nullable().optional(),
   mapExact: z.boolean().default(false),
+  ...z.object(homePageFields).partial().shape,
 });
 
 export const homeDetailsBody = z
@@ -161,6 +194,7 @@ export const homeDetailsBody = z
     bathrooms: z.number().int().min(0).max(20),
     coverPhoto: imageUrl,
     highlights: z.array(z.string().trim().min(2).max(120)).max(8),
+    ...homePageFields,
   })
   .partial();
 

@@ -57,6 +57,7 @@ export const homes = pgTable("homes", {
   view: varchar("view", { length: 120 }),
   highlights: text("highlights").array().notNull().default([]),
   goodFor: text("good_for").array().notNull().default([]),
+  houseRules: text("house_rules").array().notNull().default([]), // shown under "House rules and times"
   airbnbUrl: text("airbnb_url"),
   icalUrl: text("ical_url"),
   coverPhoto: text("cover_photo").notNull(),

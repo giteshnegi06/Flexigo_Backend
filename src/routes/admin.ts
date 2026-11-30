@@ -1,6 +1,6 @@
 // Admin API (Phase 4 version). Used by the admin panel built in Phase 7.
 import { Hono } from "hono";
-import { and, asc, count, desc, eq, gte, inArray, lt, lte } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte } from "drizzle-orm";
 import { db, schema } from "../db/client.js";
 import { checkPassword, issueToken, requireAdmin } from "../lib/auth.js";
 import { nightsBetween, addDays, todayIst } from "../lib/dates.js";
@@ -56,13 +56,51 @@ adminRoutes.get("/summary", async (c) => {
   return c.json({ newEnquiries, newMessages, upcomingStays: upcoming, activeHomes: homes, blockedNightsThisMonth: bookedNights, today });
 });
 
+// Every property with everything its page shows, so the admin form can edit it all in one place.
+// Reviews not tied to one property (homeId empty) are shown on every page; only their count is sent here.
 adminRoutes.get("/homes", async (c) => {
-  const [rows, photos] = await Promise.all([
+  const [rows, photos, rooms, amenities, reviews, sharedReviews] = await Promise.all([
     db.select().from(schema.homes).orderBy(asc(schema.homes.sortOrder), asc(schema.homes.id)),
     db.select().from(schema.photos).orderBy(asc(schema.photos.sortOrder)),
+    db.select().from(schema.rooms).orderBy(asc(schema.rooms.sortOrder), asc(schema.rooms.id)),
+    db.select().from(schema.amenities).orderBy(asc(schema.amenities.id)),
+    db.select().from(schema.reviews).orderBy(asc(schema.reviews.sortOrder), asc(schema.reviews.id)),
+    db.$count(schema.reviews, isNull(schema.reviews.homeId)),
   ]);
-  return c.json(rows.map((h) => ({ ...h, photos: photos.filter((p) => p.homeId === h.id).map(({ url, alt }) => ({ url, alt })) })));
+  return c.json(
+    rows.map((h) => ({
+      ...h,
+      photos: photos.filter((p) => p.homeId === h.id).map(({ url, alt }) => ({ url, alt })),
+      rooms: rooms.filter((r) => r.homeId === h.id).map(({ name, description }) => ({ name, description })),
+      amenities: amenities.filter((a) => a.homeId === h.id).map(({ group, label }) => ({ group, label })),
+      reviews: reviews.filter((r) => r.homeId === h.id).map(({ guestName, guestType, rating, body, source, stayMonth }) => ({ guestName, guestType, rating, body, source, stayMonth })),
+      sharedReviews,
+    })),
+  );
 });
+
+type PageLists = {
+  rooms?: { name: string; description: string }[];
+  amenities?: { group: (typeof schema.amenityGroupEnum.enumValues)[number]; label: string }[];
+  reviews?: { guestName: string; guestType: (typeof schema.guestTypeEnum.enumValues)[number]; rating: number; body: string; source: string; stayMonth: string }[];
+};
+
+// Replaces a property's rooms, amenities and its own reviews with the lists sent (a list left out is kept as it is).
+async function saveLists(homeId: number, { rooms, amenities, reviews }: PageLists) {
+  if (rooms) {
+    await db.delete(schema.rooms).where(eq(schema.rooms.homeId, homeId));
+    if (rooms.length) await db.insert(schema.rooms).values(rooms.map((r, i) => ({ homeId, name: r.name, description: r.description, sortOrder: i })));
+  }
+  if (amenities) {
+    await db.delete(schema.amenities).where(eq(schema.amenities.homeId, homeId));
+    const unique = amenities.filter((a, i) => amenities.findIndex((b) => b.label.toLowerCase() === a.label.toLowerCase()) === i);
+    if (unique.length) await db.insert(schema.amenities).values(unique.map((a) => ({ homeId, group: a.group, label: a.label })));
+  }
+  if (reviews) {
+    await db.delete(schema.reviews).where(eq(schema.reviews.homeId, homeId));
+    if (reviews.length) await db.insert(schema.reviews).values(reviews.map((r, i) => ({ ...r, homeId, sortOrder: 100 + i })));
+  }
+}
 
 // A free slug: "pine-cottage", then "pine-cottage-2" and so on.
 async function freeSlug(base: string) {
@@ -75,11 +113,11 @@ async function freeSlug(base: string) {
   return `${root}-${Date.now()}`;
 }
 
-// New home. It starts with the standard amenity list; rooms, map pin and calendar link are added afterwards.
+// New property, with everything its page shows. Without an amenity list it starts with the standard one.
 adminRoutes.post("/homes", async (c) => {
   const body = homeCreateBody.safeParse(await c.req.json().catch(() => ({})));
   if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
-  const { photos, slug, highlights, compareAtPrice, area, ...d } = body.data;
+  const { photos, slug, highlights, compareAtPrice, area, rooms, amenities, reviews, story, goodFor, ...d } = body.data;
   const [place] = await db.select({ id: schema.locations.id }).from(schema.locations).where(eq(schema.locations.id, d.locationId));
   if (!place) return c.json({ error: "Choose a location." }, 400);
   if (slug) {
@@ -94,17 +132,17 @@ adminRoutes.post("/homes", async (c) => {
       slug: slug ?? (await freeSlug(d.name)),
       area: area || null,
       compareAtPrice: compareAtPrice ?? null,
-      story: d.summary,
+      story: story || d.summary,
       beds: d.bedrooms,
       highlights,
-      goodFor: [],
+      goodFor: goodFor ?? [],
       sortOrder: last + 1,
     })
     .returning();
   // Keep the gallery in the order it was arranged; the cover leads only when it is not already in the gallery.
   const all = photos.some((p) => p.url === d.coverPhoto) ? photos : [{ url: d.coverPhoto, alt: d.name }, ...photos];
   await db.insert(schema.photos).values(all.map((p, i) => ({ homeId: home.id, url: p.url, alt: p.alt || `${d.name}, photo ${i + 1}`, category: "living", sortOrder: i })));
-  await db.insert(schema.amenities).values(defaultAmenities.map(([group, label]) => ({ homeId: home.id, group, label })));
+  await saveLists(home.id, { rooms, reviews, amenities: amenities ?? defaultAmenities.map(([group, label]) => ({ group, label })) });
   return c.json(home, 201);
 });
 
@@ -281,8 +319,10 @@ adminRoutes.put("/homes/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const body = homeEditBody.safeParse(await c.req.json().catch(() => ({})));
   if (!Number.isInteger(id) || !body.success) return c.json({ error: body.success ? "Invalid property." : body.error.issues[0]?.message }, 400);
-  const [row] = await db.update(schema.homes).set({ ...body.data, updatedAt: new Date() }).where(eq(schema.homes.id, id)).returning();
+  const { rooms, amenities, reviews, ...fields } = body.data;
+  const [row] = await db.update(schema.homes).set({ ...fields, updatedAt: new Date() }).where(eq(schema.homes.id, id)).returning();
   if (!row) return c.json({ error: "Property not found." }, 404);
+  await saveLists(id, { rooms, amenities, reviews });
   return c.json(row);
 });
 

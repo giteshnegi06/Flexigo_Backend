@@ -221,3 +221,26 @@ export const homePhotosBody = z.object({ photos: photoList });
 
 // Everything the Homes page in the admin panel can change in one save.
 export const homeEditBody = homeUpdateBody.extend(homeDetailsBody.shape);
+
+// Settings edited in the admin panel. Tax and advance change every new quote straight away.
+export const settingsBody = z.object({
+  hostName: z.string().trim().max(60),
+  phone: z.string().trim().min(6, "Enter the phone number guests should call.").max(30),
+  email: z.email("Enter a valid email address.").max(120),
+  whatsappNumber: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[\s+()-]/g, ""))
+    .pipe(z.string().regex(/^\d{10,15}$/, "Enter the WhatsApp number with the country code, digits only (for example 919876543210).")),
+  taxPercent: z.coerce.number().min(0, "Tax cannot be below 0%.").max(40, "Tax looks too high. Enter it as a percentage, for example 5."),
+  advancePercent: z.coerce.number().int("Use a whole number.").min(0).max(100, "The advance cannot be more than 100%."),
+});
+
+export const PLACE_CATEGORIES = ["sight", "walk", "day-trip", "cafe", "essentials"] as const;
+export const placeBody = z.object({
+  name: z.string().trim().min(2, "Give the place a name.").max(120),
+  category: z.enum(PLACE_CATEGORIES, "Choose a type."),
+  description: z.string().trim().min(5, "Add a short description.").max(600),
+  minutesByCar: z.coerce.number().int().min(1).max(600).nullable(),
+  sortOrder: z.coerce.number().int().min(0).max(10_000),
+});

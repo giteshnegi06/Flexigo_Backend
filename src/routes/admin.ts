@@ -16,6 +16,9 @@ import {
   IMAGE_HOSTS,
   imageKeyParam,
   locationBody,
+  PLACE_CATEGORIES,
+  placeBody,
+  settingsBody,
   loginBody,
   reviewStatusBody,
   siteImageBody,
@@ -24,6 +27,8 @@ import {
 } from "../lib/validation.js";
 import { defaultAmenities } from "../db/defaults.js";
 import { refreshWebsite } from "../lib/refresh-website.js";
+import { getSettings } from "../lib/pricing.js";
+import { contentDefaults, contentKeys, loadContent, resetContent, saveContent, type ContentKey } from "../lib/content.js";
 
 export const adminRoutes = new Hono();
 
@@ -446,4 +451,77 @@ adminRoutes.delete("/holidays/:id", async (c) => {
   if (!Number.isInteger(id) || id < 1) return c.json({ error: "Holiday not found." }, 404);
   const gone = await db.delete(schema.holidays).where(eq(schema.holidays.id, id)).returning({ id: schema.holidays.id });
   return gone.length ? c.json({ ok: true }) : c.json({ error: "Holiday not found." }, 404);
+});
+
+// Settings: contact details shown across the website, and the tax and advance used in every quote.
+const SETTING_KEYS = { hostName: "host_name", phone: "phone", email: "email", whatsappNumber: "whatsapp_number", taxPercent: "tax_percent", advancePercent: "advance_percent" } as const;
+
+adminRoutes.get("/settings", async (c) => {
+  const s = await getSettings();
+  return c.json({
+    hostName: s.host_name ?? "",
+    phone: s.phone ?? "",
+    email: s.email ?? "",
+    whatsappNumber: s.whatsapp_number ?? "",
+    taxPercent: Number(s.tax_percent ?? 0),
+    advancePercent: Number(s.advance_percent ?? 30),
+  });
+});
+
+adminRoutes.put("/settings", async (c) => {
+  const body = settingsBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  const rows = Object.entries(SETTING_KEYS).map(([field, key]) => ({ key, value: String(body.data[field as keyof typeof SETTING_KEYS]) }));
+  for (const row of rows) {
+    await db.insert(schema.settings).values(row).onConflictDoUpdate({ target: schema.settings.key, set: { value: row.value } });
+  }
+  return c.json(body.data);
+});
+
+// Places in the Shimla guide and the home page's "Around you" list.
+adminRoutes.get("/places", async (c) => {
+  const rows = await db.select().from(schema.places).orderBy(asc(schema.places.sortOrder), asc(schema.places.id));
+  return c.json({ places: rows, categories: PLACE_CATEGORIES });
+});
+
+adminRoutes.post("/places", async (c) => {
+  const body = placeBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  const [row] = await db.insert(schema.places).values(body.data).returning();
+  return c.json(row, 201);
+});
+
+adminRoutes.put("/places/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = placeBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!Number.isInteger(id) || id < 1) return c.json({ error: "Place not found." }, 404);
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Invalid request." }, 400);
+  const [row] = await db.update(schema.places).set(body.data).where(eq(schema.places.id, id)).returning();
+  return row ? c.json(row) : c.json({ error: "Place not found." }, 404);
+});
+
+adminRoutes.delete("/places/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id < 1) return c.json({ error: "Place not found." }, 404);
+  const gone = await db.delete(schema.places).where(eq(schema.places.id, id)).returning({ id: schema.places.id });
+  return gone.length ? c.json({ ok: true }) : c.json({ error: "Place not found." }, 404);
+});
+
+// Website text: every part as the website shows it now, plus the starting text so a part can be put back.
+adminRoutes.get("/content", async (c) => {
+  const saved = await db.select({ key: schema.siteContent.key, updatedAt: schema.siteContent.updatedAt }).from(schema.siteContent);
+  return c.json({ content: await loadContent(), defaults: contentDefaults, saved: Object.fromEntries(saved.map((r) => [r.key, r.updatedAt])) });
+});
+
+adminRoutes.put("/content/:key", async (c) => {
+  const key = c.req.param("key") as ContentKey;
+  if (!contentKeys.includes(key)) return c.json({ error: "Unknown part of the website." }, 404);
+  const result = await saveContent(key, await c.req.json().catch(() => null));
+  return result.ok ? c.json({ key, value: result.value }) : c.json({ error: result.error }, 400);
+});
+
+adminRoutes.delete("/content/:key", async (c) => {
+  const key = c.req.param("key") as ContentKey;
+  if (!contentKeys.includes(key)) return c.json({ error: "Unknown part of the website." }, 404);
+  return c.json({ key, value: await resetContent(key) });
 });

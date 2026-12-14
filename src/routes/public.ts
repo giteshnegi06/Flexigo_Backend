@@ -267,9 +267,16 @@ publicRoutes.post("/contact", rateLimit(5, 10 * 60_000), async (c) => {
 // All website text (home page, FAQs, guide, about, policies), edited in the admin panel.
 publicRoutes.get("/content", async (c) => c.json(await loadContent()));
 
+// Places for one location's guide (?location=shimla), or every place when no location is given.
 publicRoutes.get("/places", async (c) => {
-  const rows = await db.select().from(schema.places).orderBy(asc(schema.places.sortOrder), asc(schema.places.id));
-  return c.json(rows);
+  const slug = c.req.query("location");
+  const rows = await db
+    .select({ place: schema.places })
+    .from(schema.places)
+    .leftJoin(schema.locations, eq(schema.locations.id, schema.places.locationId))
+    .where(slug ? eq(schema.locations.slug, slug) : undefined)
+    .orderBy(asc(schema.places.sortOrder), asc(schema.places.id));
+  return c.json(rows.map((r) => r.place));
 });
 
 // Upcoming free weekends (Friday and Saturday nights) for each home, used on the home page.

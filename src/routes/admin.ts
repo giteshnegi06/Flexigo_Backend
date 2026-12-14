@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte } from "drizzle-orm";
 import { db, schema } from "../db/client.js";
-import { checkPassword, issueToken, requireAdmin } from "../lib/auth.js";
+import { checkPassword, hashPassword, issueToken, requireAdmin, verifyPassword, type AdminEnv } from "../lib/auth.js";
 import { nightsBetween, addDays, todayIst } from "../lib/dates.js";
 import { rateLimit } from "../lib/rateLimit.js";
 import {
@@ -20,6 +20,8 @@ import {
   placeBody,
   settingsBody,
   loginBody,
+  passwordChangeBody,
+  staffBody,
   reviewStatusBody,
   siteImageBody,
   slugify,
@@ -30,22 +32,88 @@ import { refreshWebsite } from "../lib/refresh-website.js";
 import { getSettings } from "../lib/pricing.js";
 import { contentDefaults, contentKeys, loadContent, resetContent, saveContent, type ContentKey } from "../lib/content.js";
 
-export const adminRoutes = new Hono();
+export const adminRoutes = new Hono<AdminEnv>();
 
+// The owner signs in with the admin password and no email; staff with their email and own password.
 adminRoutes.post("/login", rateLimit(10, 15 * 60_000), async (c) => {
   const body = loginBody.safeParse(await c.req.json().catch(() => ({})));
-  if (!body.success || !checkPassword(body.data.password)) return c.json({ error: "Wrong password." }, 401);
-  return c.json({ token: issueToken() });
+  if (!body.success) return c.json({ error: "Wrong email or password." }, 401);
+  const { email, password } = body.data;
+  if (!email) {
+    if (!checkPassword(password)) return c.json({ error: "Wrong password. Staff: enter your email too." }, 401);
+    return c.json({ token: issueToken() });
+  }
+  const [s] = await db.select().from(schema.staff).where(eq(schema.staff.email, email));
+  if (!s || !(await verifyPassword(password, s.passwordHash))) return c.json({ error: "Wrong email or password." }, 401);
+  if (!s.isActive) return c.json({ error: "This account is switched off. Ask the owner to turn it back on." }, 403);
+  await db.update(schema.staff).set({ lastLoginAt: new Date() }).where(eq(schema.staff.id, s.id));
+  return c.json({ token: issueToken(s.id) });
 });
 
 adminRoutes.use("/*", async (c, next) => (c.req.path.endsWith("/login") ? next() : requireAdmin(c, next)));
 
 // After a successful save that changes what guests see, ask the website to refresh its copy straight away.
 // Enquiry and message statuses, photo uploads (not yet used anywhere) and sign-in do not change the website.
-const adminOnly = /\/(login|media|enquiries(\/\d+)?|contact-requests(\/\d+)?)$/;
+const adminOnly = /\/(login|media|enquiries(\/\d+)?|contact-requests(\/\d+)?|staff(\/\d+)?|me\/password)$/;
 adminRoutes.use("/*", async (c, next) => {
   await next();
   if (c.req.method !== "GET" && c.res.status < 400 && !adminOnly.test(c.req.path)) await refreshWebsite();
+});
+
+// Who is signed in and which sections they can use; the admin hides the rest.
+adminRoutes.get("/me", (c) => {
+  const u = c.get("user");
+  return c.json({ role: u.role, name: u.name, email: u.email, sections: u.sections });
+});
+
+adminRoutes.put("/me/password", async (c) => {
+  const u = c.get("user");
+  if (u.role !== "staff") return c.json({ error: "The owner password is set on the server (ADMIN_PASSWORD)." }, 400);
+  const body = passwordChangeBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Check the passwords." }, 400);
+  const [s] = await db.select().from(schema.staff).where(eq(schema.staff.id, u.id));
+  if (!s || !(await verifyPassword(body.data.current, s.passwordHash))) return c.json({ error: "Your current password is wrong." }, 400);
+  await db.update(schema.staff).set({ passwordHash: await hashPassword(body.data.next) }).where(eq(schema.staff.id, u.id));
+  return c.json({ ok: true });
+});
+
+// Staff accounts: the owner only (requireAdmin refuses these paths for staff).
+const staffView = { id: schema.staff.id, name: schema.staff.name, email: schema.staff.email, sections: schema.staff.sections, isActive: schema.staff.isActive, createdAt: schema.staff.createdAt, lastLoginAt: schema.staff.lastLoginAt };
+
+adminRoutes.get("/staff", async (c) => c.json(await db.select(staffView).from(schema.staff).orderBy(asc(schema.staff.name))));
+
+adminRoutes.post("/staff", async (c) => {
+  const body = staffBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Check the form." }, 400);
+  const { password, ...rest } = body.data;
+  if (!password) return c.json({ error: "Set a starting password (at least 8 characters)." }, 400);
+  const [taken] = await db.select({ id: schema.staff.id }).from(schema.staff).where(eq(schema.staff.email, rest.email));
+  if (taken) return c.json({ error: "Someone already uses that email." }, 409);
+  const [row] = await db.insert(schema.staff).values({ ...rest, passwordHash: await hashPassword(password) }).returning(staffView);
+  return c.json(row, 201);
+});
+
+adminRoutes.put("/staff/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = staffBody.safeParse(await c.req.json().catch(() => ({})));
+  if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Check the form." }, 400);
+  const { password, ...rest } = body.data;
+  const [taken] = await db.select({ id: schema.staff.id }).from(schema.staff).where(eq(schema.staff.email, rest.email));
+  if (taken && taken.id !== id) return c.json({ error: "Someone already uses that email." }, 409);
+  const [row] = await db
+    .update(schema.staff)
+    .set({ ...rest, ...(password ? { passwordHash: await hashPassword(password) } : {}) })
+    .where(eq(schema.staff.id, id))
+    .returning(staffView);
+  if (!row) return c.json({ error: "Staff member not found." }, 404);
+  return c.json(row);
+});
+
+adminRoutes.delete("/staff/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const gone = await db.delete(schema.staff).where(eq(schema.staff.id, id)).returning({ id: schema.staff.id });
+  if (!gone.length) return c.json({ error: "Staff member not found." }, 404);
+  return c.json({ ok: true });
 });
 
 adminRoutes.get("/summary", async (c) => {

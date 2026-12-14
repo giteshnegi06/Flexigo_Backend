@@ -57,6 +57,20 @@
       "when": 1797256179219,
       "tag": "0007_cheerful_shinko_yamashiro",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797257482906,
+      "tag": "0008_icy_ikaris",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797257845223,
+      "tag": "0009_overrated_energizer",
+      "breakpoints": true
     }
   ]
 }

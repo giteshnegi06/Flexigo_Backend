@@ -53,7 +53,20 @@ export const reviewSubmitBody = z.object({
 
 export const reviewStatusBody = z.object({ status: z.enum(["pending", "published", "hidden"]) });
 
-export const loginBody = z.object({ password: z.string().min(1).max(200) });
+// Staff give their email; the owner leaves it empty and uses the admin password.
+export const loginBody = z.object({ email: z.string().trim().toLowerCase().max(200).optional().default(""), password: z.string().min(1).max(200) });
+
+const STAFF_SECTIONS = ["calendar", "enquiries", "reviews", "properties", "website", "settings"] as const;
+const staffPassword = z.string().min(8, "Use at least 8 characters for the password.").max(200);
+export const staffBody = z.object({
+  name: z.string().trim().min(2, "Enter their name.").max(80),
+  email: z.email("Enter a valid email address.").trim().toLowerCase().max(200),
+  sections: z.array(z.enum(STAFF_SECTIONS)).min(1, "Tick at least one section they can use."),
+  isActive: z.boolean().default(true),
+  // Required when adding someone; leave empty when editing to keep their password.
+  password: z.union([z.literal(""), staffPassword]).optional(),
+});
+export const passwordChangeBody = z.object({ current: z.string().min(1).max(200), next: staffPassword });
 
 export const enquiryStatusBody = z.object({ status: z.enum(["new", "contacted", "booked", "closed"]) });
 
@@ -243,4 +256,5 @@ export const placeBody = z.object({
   description: z.string().trim().min(5, "Add a short description.").max(600),
   minutesByCar: z.coerce.number().int().min(1).max(600).nullable(),
   sortOrder: z.coerce.number().int().min(0).max(10_000),
+  locationId: z.coerce.number().int().positive("Choose a location.").nullable(),
 });

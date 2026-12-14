@@ -183,6 +183,21 @@ export const places = pgTable("places", {
   description: text("description").notNull(),
   minutesByCar: integer("minutes_by_car"),
   sortOrder: integer("sort_order").notNull().default(0),
+  // Which location's guide the place belongs to. Removing a location keeps its places, without a location.
+  locationId: integer("location_id").references(() => locations.id, { onDelete: "set null" }),
+});
+
+// People who help run the admin. The owner signs in with the shared admin password and is not listed here.
+// sections: which parts of the admin they can use (calendar, enquiries, reviews, properties, website, settings).
+export const staff = pgTable("staff", {
+  id: serial("id").primaryKey(),
+  name: varchar("name", { length: 80 }).notNull(),
+  email: varchar("email", { length: 200 }).notNull().unique(), // stored in lower case
+  passwordHash: text("password_hash").notNull(),
+  sections: jsonb("sections").notNull().default([]),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
 });
 
 export const settings = pgTable("settings", {

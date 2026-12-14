@@ -2,7 +2,12 @@
 // Production and shared development use Neon (DATABASE_URL = the Neon pooled connection string).
 // If DATABASE_URL is not set, a local PGlite database in ./.local-db is used so the API can run offline.
 import "dotenv/config";
+import net from "node:net";
 import { neon } from "@neondatabase/serverless";
+
+// Node tries each of Neon's addresses for only 250 ms by default. On slower connections every attempt runs out,
+// so queries sent together fail with UND_ERR_CONNECT_TIMEOUT (a property page sends several at once). Allow 2 s.
+net.setDefaultAutoSelectFamilyAttemptTimeout(2000);
 import { drizzle as drizzleNeon } from "drizzle-orm/neon-http";
 import * as schema from "./schema.js";
 

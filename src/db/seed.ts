@@ -46,9 +46,6 @@ const homesData = [
       ["2bhk-3.avif", "Bedroom one, bed and curtains", "bedroom", 1200, 747],
       ["2bhk-4.jpg", "Bedroom two with blue headboard", "bedroom", 1200, 783],
       ["2bhk-5.avif", "Bedroom two with balcony door and TV", "bedroom", 1200, 783],
-      ["2bhk-6.avif", "Bedroom two, wardrobe mirror and bed", "bedroom", 1200, 788],
-      ["bress.avif", "Welcome tray on the bed", "bedroom", 1200, 742],
-      ["2bhk-9.jpg", "Bathroom with glass shower and geyser", "bathroom", 1200, 800],
     ],
   },
   {
@@ -127,7 +124,6 @@ const homesData = [
       ["3BHK2.jpg", "Tea tray on the bed by the window", "bedroom", 1200, 800],
       ["3BHK3.avif", "Bedroom with red headboard and wardrobe", "bedroom", 1200, 728],
       ["3BHK5.avif", "Balcony with hanging swing and chairs", "balcony", 1200, 900],
-      ["3BHK4.avif", "Bathroom with shower", "bathroom", 1200, 1600],
     ],
   },
 ] as const;

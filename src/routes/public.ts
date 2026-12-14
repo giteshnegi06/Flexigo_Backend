@@ -6,6 +6,7 @@ import { addDays, nightsBetween, todayIst } from "../lib/dates.js";
 import { blockedNights, buildQuote, getSettings, QuoteError } from "../lib/pricing.js";
 import { availabilityQuery, contactBody, enquiryBody, holidaysQuery, quoteBody, reviewsQuery, reviewSubmitBody, slugParam } from "../lib/validation.js";
 import { rateLimit } from "../lib/rateLimit.js";
+import { loadContent } from "../lib/content.js";
 import { notifyContact, notifyHost, notifyReview } from "../lib/notify.js";
 
 export const publicRoutes = new Hono();
@@ -263,8 +264,11 @@ publicRoutes.post("/contact", rateLimit(5, 10 * 60_000), async (c) => {
   return c.json({ ok: true, id: row.id }, 201);
 });
 
+// All website text (home page, FAQs, guide, about, policies), edited in the admin panel.
+publicRoutes.get("/content", async (c) => c.json(await loadContent()));
+
 publicRoutes.get("/places", async (c) => {
-  const rows = await db.select().from(schema.places).orderBy(asc(schema.places.sortOrder));
+  const rows = await db.select().from(schema.places).orderBy(asc(schema.places.sortOrder), asc(schema.places.id));
   return c.json(rows);
 });
 

@@ -7,6 +7,7 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   serial,
@@ -242,4 +243,12 @@ export const media = pgTable("media", {
   width: integer("width"),
   height: integer("height"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Website text edited in the admin panel: one JSON document per part of the site (home page, FAQs, policies...).
+// A part that was never saved uses the built-in text in content.ts, so the website always has something to show.
+export const siteContent = pgTable("site_content", {
+  key: varchar("key", { length: 40 }).primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

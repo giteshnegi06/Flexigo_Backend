@@ -1,5 +1,6 @@
-// Admin sign-in. The owner signs in with the shared ADMIN_PASSWORD (no email) and can do everything, including
-// managing staff. Staff sign in with their own email and password and can use only the sections the owner ticked
+// Admin sign-in. The owner signs in without an email and can do everything, including managing staff. The owner
+// password starts as ADMIN_PASSWORD; once the owner changes it in the admin, a hash of the new one is kept in the
+// settings table (owner_password_hash) and ADMIN_PASSWORD stops working. Deleting that row puts ADMIN_PASSWORD back. Staff sign in with their own email and password and can use only the sections the owner ticked
 // for them. Tokens are signed with ADMIN_SECRET and last 12 hours; a staff member's sections and active flag are
 // read from the database on every request, so changes and removals apply straight away.
 import { createHmac, randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
@@ -7,6 +8,8 @@ import { promisify } from "node:util";
 import { eq } from "drizzle-orm";
 import type { MiddlewareHandler } from "hono";
 import { db, schema } from "../db/client.js";
+
+const OWNER_HASH_KEY = "owner_password_hash";
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 const SECRET = process.env.ADMIN_SECRET ?? "";
@@ -31,6 +34,18 @@ export function checkPassword(password: string): boolean {
   const a = Buffer.from(password);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** The owner's password: the one set in the admin if there is one, otherwise ADMIN_PASSWORD. */
+export async function checkOwnerPassword(password: string): Promise<boolean> {
+  if (!SECRET) return false;
+  const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, OWNER_HASH_KEY));
+  return row ? verifyPassword(password, row.value) : checkPassword(password);
+}
+
+export async function setOwnerPassword(password: string): Promise<void> {
+  const value = await hashPassword(password);
+  await db.insert(schema.settings).values({ key: OWNER_HASH_KEY, value }).onConflictDoUpdate({ target: schema.settings.key, set: { value } });
 }
 
 // Stored as "scrypt$<salt>$<hash>", both base64url.

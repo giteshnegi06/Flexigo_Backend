@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte } from "drizzle-orm";
 import { db, schema } from "../db/client.js";
-import { checkPassword, hashPassword, issueToken, requireAdmin, verifyPassword, type AdminEnv } from "../lib/auth.js";
+import { checkOwnerPassword, hashPassword, issueToken, requireAdmin, setOwnerPassword, verifyPassword, type AdminEnv } from "../lib/auth.js";
 import { nightsBetween, addDays, todayIst } from "../lib/dates.js";
 import { rateLimit } from "../lib/rateLimit.js";
 import {
@@ -40,7 +40,7 @@ adminRoutes.post("/login", rateLimit(10, 15 * 60_000), async (c) => {
   if (!body.success) return c.json({ error: "Wrong email or password." }, 401);
   const { email, password } = body.data;
   if (!email) {
-    if (!checkPassword(password)) return c.json({ error: "Wrong password. Staff: enter your email too." }, 401);
+    if (!(await checkOwnerPassword(password))) return c.json({ error: "Wrong password. Staff: enter your email too." }, 401);
     return c.json({ token: issueToken() });
   }
   const [s] = await db.select().from(schema.staff).where(eq(schema.staff.email, email));
@@ -66,11 +66,15 @@ adminRoutes.get("/me", (c) => {
   return c.json({ role: u.role, name: u.name, email: u.email, sections: u.sections });
 });
 
-adminRoutes.put("/me/password", async (c) => {
+adminRoutes.put("/me/password", rateLimit(10, 15 * 60_000), async (c) => {
   const u = c.get("user");
-  if (u.role !== "staff") return c.json({ error: "The owner password is set on the server (ADMIN_PASSWORD)." }, 400);
   const body = passwordChangeBody.safeParse(await c.req.json().catch(() => ({})));
   if (!body.success) return c.json({ error: body.error.issues[0]?.message ?? "Check the passwords." }, 400);
+  if (u.role === "owner") {
+    if (!(await checkOwnerPassword(body.data.current))) return c.json({ error: "Your current password is wrong." }, 400);
+    await setOwnerPassword(body.data.next);
+    return c.json({ ok: true });
+  }
   const [s] = await db.select().from(schema.staff).where(eq(schema.staff.id, u.id));
   if (!s || !(await verifyPassword(body.data.current, s.passwordHash))) return c.json({ error: "Your current password is wrong." }, 400);
   await db.update(schema.staff).set({ passwordHash: await hashPassword(body.data.next) }).where(eq(schema.staff.id, u.id));
